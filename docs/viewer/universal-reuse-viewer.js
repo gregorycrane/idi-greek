@@ -23,6 +23,11 @@
     pageBlockNotes: 50,
     pageBlockMedianCharacters: 500
   });
+  const ANTHOLOGY_HEURISTICS = Object.freeze({
+    mergeGapCharacters: 500,
+    minimumCharacters: 250,
+    minimumUnits: 6
+  });
   const languageNames = window.PERSEUS_LANGUAGE_NAMES || {};
   const bookLanguageOverrides = window.PERSEUS_BOOK_LANGUAGE_OVERRIDES || {};
 
@@ -175,7 +180,9 @@
     chunk: 0, citation: null, language: "all", source: "quotations", query: "",
     sort: "text", word: null, phrase: null,
     phraseScope: hasProseHierarchy ? `level-${hierarchyLevels.length - 1}` : "chunk",
-    phraseLength: 5, limit: PAGE_SIZE
+    phraseLength: 5, limit: PAGE_SIZE,
+    editionListLimit: 15, anthologyListLimit: 15,
+    commentaryListLimit: 15, lexiconListLimit: 15
   };
 
   const elements = {
@@ -192,9 +199,30 @@
     languageFilter: document.querySelector("#language-filter"),
     levelPicker: document.querySelector("#level-picker"),
     nextChunk: document.querySelector("#next-chunk"),
-    overview: document.querySelector("#reuse-overview"),
+    anthologyCount: document.querySelector("#anthology-count"),
+    anthologySourceBrowser: document.querySelector("#anthology-source-browser"),
+    anthologySourceList: document.querySelector("#anthology-source-list"),
+    anthologySourceMore: document.querySelector("#anthology-source-more"),
+    anthologySourceToggle: document.querySelector("#anthology-source-toggle"),
+    commentaryCount: document.querySelector("#commentary-count"),
+    commentarySourceBrowser: document.querySelector("#commentary-source-browser"),
+    commentarySourceList: document.querySelector("#commentary-source-list"),
+    commentarySourceMore: document.querySelector("#commentary-source-more"),
+    commentarySourceToggle: document.querySelector("#commentary-source-toggle"),
+    editionCount: document.querySelector("#edition-count"),
+    editionSourceBrowser: document.querySelector("#edition-source-browser"),
+    editionSourceList: document.querySelector("#edition-source-list"),
+    editionSourceMore: document.querySelector("#edition-source-more"),
+    editionSourceToggle: document.querySelector("#edition-source-toggle"),
+    lexiconCount: document.querySelector("#lexicon-count"),
+    lexiconSourceBrowser: document.querySelector("#lexicon-source-browser"),
+    lexiconSourceList: document.querySelector("#lexicon-source-list"),
+    lexiconSourceMore: document.querySelector("#lexicon-source-more"),
+    lexiconSourceToggle: document.querySelector("#lexicon-source-toggle"),
+    overviewCharts: [...document.querySelectorAll(".reuse-overview")],
     overviewLanguage: document.querySelector("#overview-language"),
     overviewSelection: document.querySelector("#overview-selection"),
+    quotationCount: document.querySelector("#quotation-count"),
     phraseList: document.querySelector("#phrase-list"),
     phraseLength: document.querySelector("#phrase-length"),
     phraseScope: document.querySelector("#phrase-scope"),
@@ -262,6 +290,41 @@
     return cardChunks.findIndex((chunk) => chunk.lines.includes(lines[lineIndex]));
   }
 
+  function normalizedBibliography(value) {
+    return String(value || "").normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase().replace(/[^a-z0-9]+/gu, " ").trim();
+  }
+
+  function anthologySelections(track) {
+    const spans = track.notes
+      .map((note) => ({ start: Math.max(0, note.start), stop: Math.min(sequence.data.length - 1, note.stop) }))
+      .sort((a, b) => a.start - b.start || a.stop - b.stop);
+    const merged = [];
+    spans.forEach((span) => {
+      const previous = merged[merged.length - 1];
+      if (previous && span.start <= previous.stop + ANTHOLOGY_HEURISTICS.mergeGapCharacters) {
+        previous.stop = Math.max(previous.stop, span.stop);
+      } else {
+        merged.push({ ...span });
+      }
+    });
+    return merged.map((span) => {
+      const selectedUnits = lines.filter((line) => {
+        const overlapCharacters = Math.min(line.stop, span.stop) - Math.max(line.start, span.start) + 1;
+        return overlapCharacters >= 3;
+      });
+      if (!selectedUnits.length) return null;
+      return {
+        start: selectedUnits[0].start,
+        stop: selectedUnits[selectedUnits.length - 1].stop,
+        first: selectedUnits[0].id,
+        last: selectedUnits[selectedUnits.length - 1].id,
+        units: selectedUnits.length
+      };
+    }).filter((selection) => selection
+      && selection.stop - selection.start + 1 >= ANTHOLOGY_HEURISTICS.minimumCharacters
+      && selection.units >= ANTHOLOGY_HEURISTICS.minimumUnits);
+  }
+
   function classifyTrack(track) {
     const spans = track.notes
       .map((note) => [Math.max(0, note.start), Math.min(sequence.data.length - 1, note.stop)])
@@ -296,19 +359,118 @@
     const pageBlockEdition = coverage >= EDITION_HEURISTICS.pageBlockCoverage
       && spans.length >= EDITION_HEURISTICS.pageBlockNotes
       && medianCharacters >= EDITION_HEURISTICS.pageBlockMedianCharacters;
+    const title = normalizedBibliography(track.name);
+    const authorStem = normalizedBibliography(config.authorName).split(" ").filter(Boolean).pop()?.slice(0, 5);
+    const workStem = normalizedBibliography(config.workTitle).split(" ").filter(Boolean).pop()?.slice(0, 5);
+    const namedWorkEdition = Boolean(authorStem && workStem && title.includes(authorStem) && title.includes(workStem));
+    const explicitPart = /\b(book|books|liber|libri|rhapsod|volume|vol)\b/u.test(title);
+    const anthologyTitle = /\b(greek reader|latin reader|classical reader|school reader|chrestomath|greek selections?|selections? from various greek|golden treasury of (ancient )?greek|greek anthology|anthology of (ancient )?greek)\b/u.test(title)
+      || Boolean(workStem && title.includes(workStem) && /\b(selections?|selected passages?|extracts?)\b/u.test(title));
+    const anthologyCandidateTitle = /\b(reader|reading book|chrestomath|treasury|selections?|selected passages?|extracts?)\b/u.test(title)
+      && /\b(greek|homer|odyss[a-z]*|classical)\b/u.test(title);
+    const selections = anthologyTitle ? anthologySelections(track) : [];
     track.coverage = coverage;
     track.medianSpanCharacters = medianCharacters;
-    track.editionReason = wholeWork
-      ? "whole-work coverage"
-      : (densePartialEdition ? "dense partial-edition coverage" : (pageBlockEdition ? "page-sized alignment blocks" : null));
+    track.anthologySelections = selections;
+    if (namedWorkEdition) {
+      track.kind = wholeWork && !explicitPart ? "edition" : "partial-edition";
+      track.classificationReason = explicitPart ? "named part of the work" : "named edition of the work";
+    } else if (anthologyTitle && selections.length) {
+      track.kind = "anthology";
+      track.classificationReason = "anthology title with substantial continuous selections";
+    } else if (wholeWork) {
+      track.kind = "edition";
+      track.classificationReason = "whole-work coverage";
+    } else if (densePartialEdition || pageBlockEdition) {
+      track.kind = "partial-edition";
+      track.classificationReason = densePartialEdition ? "dense partial-work coverage" : "page-sized alignment blocks";
+    } else {
+      track.kind = "quotation";
+      track.classificationReason = "isolated reuse passages";
+    }
+    track.editionReason = track.kind === "edition" || track.kind === "partial-edition" ? track.classificationReason : null;
     track.isEdition = Boolean(track.editionReason);
+    track.isAnthology = track.kind === "anthology";
+    track.isAnthologyCandidate = anthologyCandidateTitle && !track.isEdition && !track.isAnthology;
   }
 
   tracks.forEach(classifyTrack);
 
+  function ordinalRanks(values) {
+    const order = values.map((value, index) => ({ value, index })).sort((left, right) => left.value - right.value);
+    const ranks = new Array(values.length);
+    order.forEach((item, rank) => { ranks[item.index] = rank; });
+    return ranks;
+  }
+
+  function rankCorrelation(leftValues, rightValues) {
+    if (leftValues.length < 3 || leftValues.length !== rightValues.length) return 0;
+    const left = ordinalRanks(leftValues);
+    const right = ordinalRanks(rightValues);
+    const leftMean = left.reduce((sum, value) => sum + value, 0) / left.length;
+    const rightMean = right.reduce((sum, value) => sum + value, 0) / right.length;
+    let numerator = 0;
+    let leftSquares = 0;
+    let rightSquares = 0;
+    left.forEach((value, index) => {
+      const leftDelta = value - leftMean;
+      const rightDelta = right[index] - rightMean;
+      numerator += leftDelta * rightDelta;
+      leftSquares += leftDelta * leftDelta;
+      rightSquares += rightDelta * rightDelta;
+    });
+    return leftSquares && rightSquares ? numerator / Math.sqrt(leftSquares * rightSquares) : 0;
+  }
+
+  function classifyReusePattern(track) {
+    const positions = track.notes.map((note) => (note.start + note.stop) / 2);
+    const orderedPositions = [];
+    const sourcePages = [];
+    track.notes.forEach((note, index) => {
+      const match = String(note.url || "").match(/[?&]seq=(\d+)/u);
+      if (match) {
+        orderedPositions.push(positions[index]);
+        sourcePages.push(Number(match[1]));
+      }
+    });
+    const positionBounds = positions.reduce((bounds, position) => ({
+      min: Math.min(bounds.min, position),
+      max: Math.max(bounds.max, position),
+    }), { min: Infinity, max: -Infinity });
+    const breadth = positions.length > 1 ? (positionBounds.max - positionBounds.min) / sequence.data.length : 0;
+    const divisions = new Set(positions.map((position) => topUnits.findIndex((unit) => position >= unit.start && position <= unit.stop)).filter((index) => index >= 0));
+    const pageOrderCorrelation = rankCorrelation(orderedPositions, sourcePages);
+    const distinctPages = new Set(sourcePages).size;
+    const commentaryDivisions = Math.min(6, Math.max(2, Math.ceil(topUnits.length * 0.25)));
+    const lexiconDivisions = Math.min(8, Math.max(2, Math.ceil(topUnits.length * 0.33)));
+    const normalizedTitle = normalizedBibliography(track.name);
+    const lexiconTitle = /\b(lexic[a-z]*|dictionary|glossar[a-z]*|thesaur[a-z]*|worterbuch|vocabular[a-z]*|concordan[a-z]*|etymolog[a-z]*)\b/u.test(normalizedTitle);
+    track.reuseBreadth = breadth;
+    track.reuseDivisionCount = divisions.size;
+    track.sourcePageCount = distinctPages;
+    track.pageOrderCorrelation = pageOrderCorrelation;
+    track.isCommentaryLike = track.notes.length >= 20
+      && breadth >= 0.25
+      && divisions.size >= commentaryDivisions
+      && distinctPages >= 8
+      && pageOrderCorrelation >= 0.72
+      && track.coverage < 0.35
+      && track.medianSpanCharacters < 250;
+    track.isLexicon = lexiconTitle
+      && track.notes.length >= 8
+      && breadth >= 0.35
+      && divisions.size >= lexiconDivisions;
+  }
+
+  tracks.forEach(classifyReusePattern);
+
   function sourceMatches(track) {
     if (state.source === "all") return true;
-    return state.source === "editions" ? track.isEdition : !track.isEdition;
+    if (state.source === "editions") return track.isEdition;
+    if (state.source === "anthologies") return track.isAnthology;
+    if (state.source === "commentaries") return track.isCommentaryLike;
+    if (state.source === "lexica") return track.isLexicon;
+    return track.kind === "quotation";
   }
 
   function publicationYear(track) {
@@ -340,7 +502,7 @@
       if (option.value !== "all") counts.set(option.value, 0);
     });
     matches.forEach(({ track }) => {
-      if (track.isEdition) return;
+      if (!sourceMatches(track)) return;
       const language = trackLanguage(track);
       counts.set(language, (counts.get(language) || 0) + 1);
     });
@@ -353,7 +515,10 @@
   }
 
   function scopeLabel() {
-    if (state.source === "editions") return "full editions";
+    if (state.source === "editions") return "edition sources";
+    if (state.source === "anthologies") return "anthologies";
+    if (state.source === "commentaries") return "commentary-like sources";
+    if (state.source === "lexica") return "lexica and concordances";
     if (state.source === "all") return "all books";
     return "quotation sources";
   }
@@ -651,41 +816,16 @@
     );
   }
 
-  function renderOverview() {
-    const canvas = elements.overview;
+  function renderOverviewChart(canvas, mode) {
     const width = Math.max(canvas.clientWidth, 320);
-    const height = 112;
+    const height = Math.max(canvas.clientHeight, 96);
     const ratio = window.devicePixelRatio || 1;
     canvas.width = Math.round(width * ratio);
     canvas.height = Math.round(height * ratio);
     const context = canvas.getContext("2d");
     context.scale(ratio, ratio);
     context.clearRect(0, 0, width, height);
-
-    const bins = Math.max(160, Math.floor(width / 3));
-    const changes = new Int32Array(bins + 1);
     const textLength = sequence.data.length;
-    tracks.forEach((track) => {
-      if (!sourceMatches(track)) return;
-      if (!languageMatches(track)) return;
-      track.notes.forEach((note) => {
-        if (!sensitivityMatches(note)) return;
-        const start = Math.max(0, Math.min(bins - 1, Math.floor(note.start / textLength * bins)));
-        const end = Math.max(start, Math.min(bins - 1, Math.floor(note.stop / textLength * bins)));
-        changes[start] += 1;
-        changes[end + 1] -= 1;
-      });
-    });
-
-    const values = new Uint32Array(bins);
-    let running = 0;
-    let maximum = 1;
-    for (let index = 0; index < bins; index += 1) {
-      running += changes[index];
-      values[index] = running;
-      maximum = Math.max(maximum, running);
-    }
-
     const bandHeight = 21;
     const structureLabel = `${structure[0].id || ""} ${structure[0].name || ""}`.toLocaleLowerCase();
     const hasBookDivisions = /\bbooks?\b/u.test(structureLabel) && topUnits.length > 1;
@@ -704,49 +844,198 @@
       const right = (band.stop + 1) / textLength * width;
       context.fillStyle = index % 2 ? "#dce5e9" : "#c7d7dc";
       context.fillRect(left, 0, Math.max(1, right - left), bandHeight);
-      if (right - left > 34) {
+      const minimumLabelWidth = mode === "quotations" ? 34 : 14;
+      if (right - left > minimumLabelWidth) {
         context.fillStyle = "#40515d";
-        context.font = "700 10px system-ui";
+        context.font = `700 ${mode === "quotations" ? 10 : 8}px system-ui`;
         context.textAlign = "center";
         context.fillText(band.label, (left + right) / 2, 14);
       }
     });
+    const chartTop = 31;
+    const chartBottom = height - 8;
+    const chartHeight = chartBottom - chartTop;
+    if (["quotations", "commentaries", "lexica"].includes(mode)) {
+      const bins = Math.max(160, Math.floor(width / 3));
+      const changes = new Int32Array(bins + 1);
+      tracks.filter((track) => {
+        if (!languageMatches(track)) return false;
+        if (mode === "commentaries") return track.isCommentaryLike;
+        if (mode === "lexica") return track.isLexicon;
+        return track.kind === "quotation";
+      }).forEach((track) => {
+        track.notes.forEach((note) => {
+          if (mode === "quotations" && !sensitivityMatches(note)) return;
+          const start = Math.max(0, Math.min(bins - 1, Math.floor(note.start / textLength * bins)));
+          const end = Math.max(start, Math.min(bins - 1, Math.floor(note.stop / textLength * bins)));
+          changes[start] += 1;
+          changes[end + 1] -= 1;
+        });
+      });
+      const values = new Uint32Array(bins);
+      let running = 0;
+      let maximum = 1;
+      for (let index = 0; index < bins; index += 1) {
+        running += changes[index];
+        values[index] = running;
+        maximum = Math.max(maximum, running);
+      }
+      context.beginPath();
+      context.moveTo(0, chartBottom);
+      values.forEach((value, index) => {
+        context.lineTo(index / (bins - 1) * width, chartBottom - value / maximum * chartHeight);
+      });
+      context.lineTo(width, chartBottom);
+      context.closePath();
+      const gradient = context.createLinearGradient(0, chartTop, 0, chartBottom);
+      const colors = mode === "commentaries"
+        ? ["#4c5f9b", "#8292c7", "#344477"]
+        : (mode === "lexica" ? ["#a65f2d", "#d09564", "#7d431c"] : ["#14827a", "#55aaa1", "#0e625d"]);
+      gradient.addColorStop(0, colors[0]);
+      gradient.addColorStop(1, colors[1]);
+      context.fillStyle = gradient;
+      context.fill();
+      context.strokeStyle = colors[2];
+      context.lineWidth = 1;
+      context.stroke();
+    } else if (mode === "editions") {
+      const counts = overviewBands.map((band) => ({
+        full: tracks.filter((track) => track.kind === "edition" && languageMatches(track)
+          && track.notes.some((note) => overlaps(note.start, note.stop, band.start, band.stop))).length,
+        partial: tracks.filter((track) => track.kind === "partial-edition" && languageMatches(track)
+          && track.notes.some((note) => overlaps(note.start, note.stop, band.start, band.stop))).length
+      }));
+      const maximum = Math.max(1, ...counts.map((count) => count.full + count.partial));
+      overviewBands.forEach((band, index) => {
+        const left = band.start / textLength * width + 1;
+        const right = (band.stop + 1) / textLength * width - 1;
+        const fullHeight = counts[index].full / maximum * chartHeight;
+        const partialHeight = counts[index].partial / maximum * chartHeight;
+        context.fillStyle = "#14827a";
+        context.fillRect(left, chartBottom - fullHeight, Math.max(1, right - left), fullHeight);
+        context.fillStyle = "#2f6f91";
+        context.fillRect(left, chartBottom - fullHeight - partialHeight, Math.max(1, right - left), partialHeight);
+      });
+    } else {
+      const anthologyTracks = tracks.filter((track) => track.kind === "anthology" && languageMatches(track));
+      const counts = overviewBands.map((band) => new Set(anthologyTracks.filter((track) =>
+        track.anthologySelections.some((selection) => overlaps(selection.start, selection.stop, band.start, band.stop))
+      ).map((track) => track.id)).size);
+      const maximum = Math.max(1, ...counts);
+      overviewBands.forEach((band, index) => {
+        const left = band.start / textLength * width + 1;
+        const right = (band.stop + 1) / textLength * width - 1;
+        const barHeight = counts[index] / maximum * (chartHeight - 8);
+        context.fillStyle = "#b56a35";
+        context.fillRect(left, chartBottom - barHeight, Math.max(1, right - left), barHeight);
+      });
+      anthologyTracks.forEach((track) => track.anthologySelections.forEach((selection) => {
+        const left = selection.start / textLength * width;
+        const right = (selection.stop + 1) / textLength * width;
+        context.fillStyle = "rgba(116, 54, 17, 0.42)";
+        context.fillRect(left, chartBottom + 2, Math.max(2, right - left), 5);
+      }));
+    }
 
     const selectedBounds = chunkBounds(cardChunks[state.chunk]);
     const selectionLeft = selectedBounds.start / textLength * width;
     const selectionRight = (selectedBounds.stop + 1) / textLength * width;
-    context.fillStyle = "rgba(47, 111, 145, 0.2)";
+    context.fillStyle = "rgba(47, 111, 145, 0.16)";
     context.fillRect(selectionLeft, 0, Math.max(2, selectionRight - selectionLeft), height);
-
-    const chartTop = 31;
-    const chartBottom = height - 8;
-    const chartHeight = chartBottom - chartTop;
-    context.beginPath();
-    context.moveTo(0, chartBottom);
-    values.forEach((value, index) => {
-      const x = index / (bins - 1) * width;
-      const normalized = value / maximum;
-      context.lineTo(x, chartBottom - normalized * chartHeight);
-    });
-    context.lineTo(width, chartBottom);
-    context.closePath();
-    const gradient = context.createLinearGradient(0, chartTop, 0, chartBottom);
-    gradient.addColorStop(0, "#14827a");
-    gradient.addColorStop(1, "#55aaa1");
-    context.fillStyle = gradient;
-    context.fill();
-
-    context.strokeStyle = "#0e625d";
-    context.lineWidth = 1;
-    context.stroke();
     context.strokeStyle = "#2f6f91";
     context.lineWidth = 2;
     context.strokeRect(selectionLeft, 1, Math.max(2, selectionRight - selectionLeft), height - 2);
 
-    const language = state.language === "all"
-      ? "All languages"
-      : (languageNames[state.language] || state.language);
-    elements.overviewLanguage.textContent = `${language} · ${scopeLabel()} · ${state.phraseLength}+ word matches`;
+  }
+
+  function sourceDateOrder(left, right) {
+    const leftYear = publicationYear(left);
+    const rightYear = publicationYear(right);
+    if (leftYear === null && rightYear !== null) return 1;
+    if (leftYear !== null && rightYear === null) return -1;
+    return (leftYear || 0) - (rightYear || 0) || left.name.localeCompare(right.name);
+  }
+
+  function overviewSourceItem(track, type) {
+    const item = document.createElement("li");
+    item.className = "overview-source-item";
+    const link = document.createElement("a");
+    const firstNote = track.notes[0];
+    link.href = firstNote ? `${track.base}${firstNote.url}` : "#";
+    link.target = "_blank";
+    link.rel = "noreferrer";
+    link.textContent = track.name;
+    const status = document.createElement("span");
+    status.className = "source-status";
+    const details = document.createElement("span");
+    if (type === "edition") {
+      status.textContent = [track.kind === "edition" ? "Full edition" : "Partial edition", track.isCommentaryLike ? "Commentary-like" : null, track.isLexicon ? "Lexicon" : null].filter(Boolean).join(" · ");
+      details.textContent = `${track.date || "Undated"} · ${(track.coverage * 100).toFixed(track.coverage < 0.1 ? 1 : 0)}% detected coverage`;
+    } else if (type === "commentary") {
+      status.textContent = ["Commentary-like", track.isEdition ? (track.kind === "edition" ? "Full edition" : "Partial edition") : null, track.isLexicon ? "Lexicon" : null].filter(Boolean).join(" · ");
+      details.textContent = `${track.date || "Undated"} · ${track.notes.length.toLocaleString()} passages · ${(track.reuseBreadth * 100).toFixed(0)}% span · ${(track.pageOrderCorrelation * 100).toFixed(0)}% order score`;
+    } else if (type === "lexicon") {
+      status.textContent = ["Lexicon", track.isEdition ? (track.kind === "edition" ? "Full edition" : "Partial edition") : null, track.isCommentaryLike ? "Commentary-like" : null].filter(Boolean).join(" · ");
+      details.textContent = `${track.date || "Undated"} · ${track.notes.length.toLocaleString()} quotations · ${track.reuseDivisionCount.toLocaleString()} divisions · ${(track.pageOrderCorrelation * 100).toFixed(0)}% order score`;
+    } else if (track.isAnthology) {
+      status.textContent = ["Confirmed", track.isCommentaryLike ? "Commentary-like" : null, track.isLexicon ? "Lexicon" : null].filter(Boolean).join(" · ");
+      const ranges = track.anthologySelections.slice(0, 3).map((selection) =>
+        selection.first === selection.last ? selection.first : `${selection.first}–${selection.last}`
+      );
+      details.textContent = `${track.date || "Undated"} · Odyssey ${ranges.join(", ")}${track.anthologySelections.length > 3 ? "…" : ""}`;
+    } else {
+      status.textContent = "Candidate";
+      details.textContent = `${track.date || "Undated"} · title match; detected overlap needs review`;
+    }
+    item.append(link, status, details);
+    return item;
+  }
+
+  function renderOverviewSourceBrowsers(visibleTracks) {
+    const editions = visibleTracks.filter((track) => track.isEdition).sort(sourceDateOrder);
+    const anthologies = visibleTracks.filter((track) => track.isAnthology || track.isAnthologyCandidate)
+      .sort((left, right) => Number(right.isAnthology) - Number(left.isAnthology) || sourceDateOrder(left, right));
+    const commentaries = visibleTracks.filter((track) => track.isCommentaryLike).sort(sourceDateOrder);
+    const lexica = visibleTracks.filter((track) => track.isLexicon).sort(sourceDateOrder);
+    elements.editionSourceToggle.textContent = `Browse ${editions.length.toLocaleString()} editions`;
+    elements.anthologySourceToggle.textContent = `Browse ${anthologies.length.toLocaleString()} confirmed and candidate anthologies`;
+    elements.commentarySourceToggle.textContent = `Browse ${commentaries.length.toLocaleString()} commentary-like sources`;
+    elements.lexiconSourceToggle.textContent = `Browse ${lexica.length.toLocaleString()} lexica and concordances`;
+    elements.editionSourceList.replaceChildren(...editions.slice(0, state.editionListLimit).map((track) => overviewSourceItem(track, "edition")));
+    elements.anthologySourceList.replaceChildren(...anthologies.slice(0, state.anthologyListLimit).map((track) => overviewSourceItem(track, "anthology")));
+    elements.commentarySourceList.replaceChildren(...commentaries.slice(0, state.commentaryListLimit).map((track) => overviewSourceItem(track, "commentary")));
+    elements.lexiconSourceList.replaceChildren(...lexica.slice(0, state.lexiconListLimit).map((track) => overviewSourceItem(track, "lexicon")));
+    elements.editionSourceMore.hidden = editions.length <= state.editionListLimit;
+    elements.anthologySourceMore.hidden = anthologies.length <= state.anthologyListLimit;
+    elements.commentarySourceMore.hidden = commentaries.length <= state.commentaryListLimit;
+    elements.lexiconSourceMore.hidden = lexica.length <= state.lexiconListLimit;
+    elements.editionSourceMore.textContent = `Show ${Math.min(15, editions.length - state.editionListLimit)} more`;
+    elements.anthologySourceMore.textContent = `Show ${Math.min(15, anthologies.length - state.anthologyListLimit)} more`;
+    elements.commentarySourceMore.textContent = `Show ${Math.min(15, commentaries.length - state.commentaryListLimit)} more`;
+    elements.lexiconSourceMore.textContent = `Show ${Math.min(15, lexica.length - state.lexiconListLimit)} more`;
+  }
+
+  function renderOverview() {
+    const visibleTracks = tracks.filter(languageMatches);
+    const quotationSources = new Set(visibleTracks.filter((track) => track.kind === "quotation").map((track) => track.id)).size;
+    const fullEditions = new Set(visibleTracks.filter((track) => track.kind === "edition").map((track) => track.id)).size;
+    const partialEditions = new Set(visibleTracks.filter((track) => track.kind === "partial-edition").map((track) => track.id)).size;
+    const anthologySources = new Set(visibleTracks.filter((track) => track.kind === "anthology").map((track) => track.id)).size;
+    const anthologyCandidates = new Set(visibleTracks.filter((track) => track.isAnthologyCandidate).map((track) => track.id)).size;
+    const commentarySources = new Set(visibleTracks.filter((track) => track.isCommentaryLike).map((track) => track.id)).size;
+    const lexiconSources = new Set(visibleTracks.filter((track) => track.isLexicon).map((track) => track.id)).size;
+    const language = state.language === "all" ? "All languages" : (languageNames[state.language] || state.language);
+    elements.overviewLanguage.textContent = `${language} · ${state.phraseLength}+ word quotation matches`;
+    elements.quotationCount.textContent = `${quotationSources.toLocaleString()} sources`;
+    elements.editionCount.textContent = `${(fullEditions + partialEditions).toLocaleString()} editions · ${fullEditions.toLocaleString()} full + ${partialEditions.toLocaleString()} partial`;
+    elements.anthologyCount.textContent = `${anthologySources.toLocaleString()} confirmed · ${anthologyCandidates.toLocaleString()} candidates`;
+    elements.commentaryCount.textContent = `${commentarySources.toLocaleString()} provisional sources`;
+    elements.lexiconCount.textContent = `${lexiconSources.toLocaleString()} title-confirmed volumes`;
+    renderOverviewSourceBrowsers(visibleTracks);
+    elements.overviewCharts.forEach((canvas) => renderOverviewChart(canvas, canvas.dataset.mode));
+    document.querySelectorAll(".overview-chart").forEach((chart) => {
+      chart.classList.toggle("is-active", chart.dataset.source === state.source);
+    });
     const chunk = cardChunks[state.chunk];
     elements.overviewSelection.textContent = `Current ${CHUNK_TERM}: ${chunk.label}`;
   }
@@ -820,7 +1109,15 @@
 
           const meta = document.createElement("p");
           meta.className = "reuse-meta";
-          const sourceType = track.isEdition ? "Full edition" : "Quotation";
+          const primarySourceType = {
+            edition: "Full edition",
+            "partial-edition": "Partial edition",
+            anthology: "Anthology selection",
+            quotation: "Quotation"
+          }[track.kind];
+          const sourceType = state.source === "commentaries"
+            ? `Commentary-like · ${primarySourceType}`
+            : (state.source === "lexica" ? `Lexicon · ${primarySourceType}` : primarySourceType);
           const language = trackLanguage(track);
           meta.textContent = `${lineRangeForNote(note)} · ${sourceType} · ${languageNames[language] || language} · ${track.date || "Undated"}`;
 
@@ -830,7 +1127,7 @@
           const spanMeta = document.createElement("p");
           spanMeta.className = "reuse-span-meta";
           const wordCount = sequence.data.slice(note.start, note.stop + 1).trim().split(/\s+/u).filter(Boolean).length;
-          spanMeta.textContent = `Matched quotation · ${wordCount.toLocaleString()} ${wordCount === 1 ? "word" : "words"}`;
+          spanMeta.textContent = `Matched ${track.kind === "anthology" ? "selection" : "passage"} · ${wordCount.toLocaleString()} ${wordCount === 1 ? "word" : "words"}`;
 
           const quote = renderReuseQuote(note);
 
@@ -1080,7 +1377,7 @@
       state.language = requestedLanguage;
       elements.languageFilter.value = requestedLanguage;
     }
-    if (["quotations", "all", "editions"].includes(requestedSource)) {
+    if (["quotations", "anthologies", "commentaries", "lexica", "all", "editions"].includes(requestedSource)) {
       state.source = requestedSource;
       elements.sourceFilter.value = requestedSource;
     }
@@ -1165,6 +1462,47 @@
     render();
   });
 
+  function toggleOverviewSourceBrowser(button, browser) {
+    browser.hidden = !browser.hidden;
+    button.setAttribute("aria-expanded", String(!browser.hidden));
+  }
+
+  elements.editionSourceToggle.addEventListener("click", () => {
+    toggleOverviewSourceBrowser(elements.editionSourceToggle, elements.editionSourceBrowser);
+  });
+
+  elements.anthologySourceToggle.addEventListener("click", () => {
+    toggleOverviewSourceBrowser(elements.anthologySourceToggle, elements.anthologySourceBrowser);
+  });
+
+  elements.commentarySourceToggle.addEventListener("click", () => {
+    toggleOverviewSourceBrowser(elements.commentarySourceToggle, elements.commentarySourceBrowser);
+  });
+
+  elements.lexiconSourceToggle.addEventListener("click", () => {
+    toggleOverviewSourceBrowser(elements.lexiconSourceToggle, elements.lexiconSourceBrowser);
+  });
+
+  elements.editionSourceMore.addEventListener("click", () => {
+    state.editionListLimit += 15;
+    renderOverview();
+  });
+
+  elements.anthologySourceMore.addEventListener("click", () => {
+    state.anthologyListLimit += 15;
+    renderOverview();
+  });
+
+  elements.commentarySourceMore.addEventListener("click", () => {
+    state.commentaryListLimit += 15;
+    renderOverview();
+  });
+
+  elements.lexiconSourceMore.addEventListener("click", () => {
+    state.lexiconListLimit += 15;
+    renderOverview();
+  });
+
   elements.quotationSort.addEventListener("change", (event) => {
     state.sort = event.target.value;
     state.limit = PAGE_SIZE;
@@ -1204,22 +1542,24 @@
     render();
   });
 
-  elements.overview.addEventListener("click", (event) => {
-    const rect = elements.overview.getBoundingClientRect();
+  elements.overviewCharts.forEach((canvas) => canvas.addEventListener("click", (event) => {
+    const rect = canvas.getBoundingClientRect();
     const character = Math.round((event.clientX - rect.left) / rect.width * sequence.data.length);
     const nextChunk = cardChunks.findIndex((chunk) => {
       const bounds = chunkBounds(chunk);
       return character >= bounds.start && character <= bounds.stop;
     });
+    state.source = canvas.dataset.mode;
+    elements.sourceFilter.value = state.source;
     if (nextChunk >= 0) {
       state.chunk = nextChunk;
       state.citation = cardChunks[state.chunk].lines[0].id;
-      state.word = null;
-      state.phrase = null;
-      state.limit = PAGE_SIZE;
-      render();
     }
-  });
+    state.word = null;
+    state.phrase = null;
+    state.limit = PAGE_SIZE;
+    render();
+  }));
 
   elements.phraseScope.addEventListener("change", (event) => {
     state.phraseScope = event.target.value;
@@ -1270,7 +1610,8 @@
     render();
   });
 
-  new ResizeObserver(() => renderOverview()).observe(elements.overview);
+  const overviewResizeObserver = new ResizeObserver(() => renderOverview());
+  elements.overviewCharts.forEach((canvas) => overviewResizeObserver.observe(canvas));
 
   populateControls();
   readRoute();

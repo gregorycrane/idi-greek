@@ -98,7 +98,9 @@
 
     window.universalViewerConfig = {
       authorId: work.authorId,
+      authorName: work.author,
       workId: work.workId,
+      workTitle: work.title,
       baseUrn: work.urn,
       corpus: work.corpus,
       sourceLanguage: work.sourceLanguage,
@@ -119,7 +121,7 @@
     loading.remove();
     document.querySelector("#phrase-title").textContent = `Most quoted ${work.sourceLanguageName} phrases`;
     document.querySelector("#greek-text").setAttribute("aria-label", `${work.sourceLanguageName} text`);
-    await loadScript("universal-reuse-viewer.js?v=combined-corpora-1");
+    await loadScript("universal-reuse-viewer.js?v=reference-patterns-1");
   }
 
   start().catch((error) => {

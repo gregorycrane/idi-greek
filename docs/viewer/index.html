@@ -6,11 +6,11 @@
   <meta name="description" content="Explore Greek and Latin text reuse in the Harvard Institutional Books 1.0 Million Book Library.">
   <title>Perseus Text Reuse Viewer</title>
   <link rel="stylesheet" href="../assets/perseus-navigation.css?v=2">
-  <link rel="stylesheet" href="universal-reuse-viewer.css?v=hierarchy-navigation-1">
+  <link rel="stylesheet" href="universal-reuse-viewer.css?v=reference-patterns-1">
   <script src="../assets/perseus-navigation.js?v=2"></script>
   <script src="../assets/language-names.js?v=2"></script>
   <script src="../assets/book-language-overrides.js?v=1"></script>
-  <script src="loader.js?v=combined-corpora-1" defer></script>
+  <script src="loader.js?v=reference-patterns-1" defer></script>
 </head>
 <body>
   <header class="perseus-shell" id="reuse-navigation-shell">
@@ -58,8 +58,50 @@
     </section>
 
     <section class="overview-panel" aria-labelledby="overview-title">
-      <div class="overview-heading"><div><p class="eyebrow">Whole-work distribution</p><h2 id="overview-title">Reuse overview</h2></div><p><span id="overview-language">All languages</span> · select a region to move between passages</p></div>
-      <canvas id="reuse-overview" height="112" aria-label="Reuse density across the complete work"></canvas>
+      <div class="overview-heading"><div><p class="eyebrow">Whole-work distribution</p><h2 id="overview-title">Reuse by source type</h2></div><p><span id="overview-language">All languages</span> · categories overlap; select any chart to filter the source cards</p></div>
+      <div class="overview-charts">
+        <article class="overview-chart" data-source="editions">
+          <div class="overview-chart-heading"><div><h3>Edition coverage</h3><p>Full editions are green; partial and single-book editions are blue</p></div><strong id="edition-count">—</strong></div>
+          <canvas class="reuse-overview" data-mode="editions" height="96" aria-label="Edition coverage across the complete work"></canvas>
+          <button class="overview-source-toggle" id="edition-source-toggle" type="button" aria-expanded="false" aria-controls="edition-source-browser">Browse editions</button>
+          <div class="overview-source-browser" id="edition-source-browser" hidden>
+            <ol id="edition-source-list"></ol>
+            <button class="overview-source-more" id="edition-source-more" type="button">Show 15 more</button>
+          </div>
+        </article>
+        <article class="overview-chart" data-source="anthologies">
+          <div class="overview-chart-heading"><div><h3>Anthologized books and sections</h3><p>Bars count confirmed volumes; lower ticks mark continuous selections</p></div><strong id="anthology-count">—</strong></div>
+          <canvas class="reuse-overview" data-mode="anthologies" height="96" aria-label="Anthology coverage across the complete work"></canvas>
+          <button class="overview-source-toggle" id="anthology-source-toggle" type="button" aria-expanded="false" aria-controls="anthology-source-browser">Browse anthologies</button>
+          <div class="overview-source-browser" id="anthology-source-browser" hidden>
+            <p class="overview-audit-note">Confirmed volumes contain substantial continuous Odyssey selections. Candidates have reader or anthology titles but only short or scattered detected overlaps.</p>
+            <ol id="anthology-source-list"></ol>
+            <button class="overview-source-more" id="anthology-source-more" type="button">Show 15 more</button>
+          </div>
+        </article>
+        <article class="overview-chart" data-source="commentaries">
+          <div class="overview-chart-heading"><div><h3>Commentary-like sequences</h3><p>Short quotations follow Odyssey order across much of the work; damaged editions may appear here</p></div><strong id="commentary-count">—</strong></div>
+          <canvas class="reuse-overview" data-mode="commentaries" height="96" aria-label="Commentary-like quotation sequences across the complete work"></canvas>
+          <button class="overview-source-toggle" id="commentary-source-toggle" type="button" aria-expanded="false" aria-controls="commentary-source-browser">Browse commentary-like sources</button>
+          <div class="overview-source-browser" id="commentary-source-browser" hidden>
+            <ol id="commentary-source-list"></ol>
+            <button class="overview-source-more" id="commentary-source-more" type="button">Show 15 more</button>
+          </div>
+        </article>
+        <article class="overview-chart" data-source="lexica">
+          <div class="overview-chart-heading"><div><h3>Lexica and concordances</h3><p>Title-confirmed reference works with quotations scattered across the Odyssey</p></div><strong id="lexicon-count">—</strong></div>
+          <canvas class="reuse-overview" data-mode="lexica" height="96" aria-label="Lexical quotation distribution across the complete work"></canvas>
+          <button class="overview-source-toggle" id="lexicon-source-toggle" type="button" aria-expanded="false" aria-controls="lexicon-source-browser">Browse lexica</button>
+          <div class="overview-source-browser" id="lexicon-source-browser" hidden>
+            <ol id="lexicon-source-list"></ol>
+            <button class="overview-source-more" id="lexicon-source-more" type="button">Show 15 more</button>
+          </div>
+        </article>
+        <article class="overview-chart" data-source="quotations">
+          <div class="overview-chart-heading"><div><h3>Quotation flicker chart</h3><p>Detected quotation density after editions and anthologies have been separated</p></div><strong id="quotation-count">—</strong></div>
+          <canvas class="reuse-overview" data-mode="quotations" height="96" aria-label="Quotation density across the complete work"></canvas>
+        </article>
+      </div>
       <div class="overview-scale" aria-hidden="true"><span>Start</span><strong id="overview-selection">Current passage</strong><span>End</span></div>
     </section>
 
@@ -78,7 +120,7 @@
       <aside class="reuse-panel" aria-labelledby="reuse-title">
         <div class="panel-heading compact"><div><p class="eyebrow">Institutional Books 1.0</p><h2 id="reuse-title">Text reuse</h2></div><span class="count-badge" id="visible-reuse-count">0</span></div>
         <div class="filters">
-          <label><span>Source type</span><select id="source-filter"><option value="quotations" selected>Exclude editions</option><option value="all">All books</option><option value="editions">Editions only</option></select></label>
+          <label><span>Source type</span><select id="source-filter"><option value="quotations" selected>Quotations</option><option value="anthologies">Anthologies</option><option value="editions">Editions</option><option value="commentaries">Commentary-like</option><option value="lexica">Lexica and concordances</option><option value="all">All books</option></select></label>
           <label><span>Language</span><select id="language-filter"></select></label>
           <label><span>Sort quotations</span><select id="quotation-sort"><option value="text" selected>Text order</option><option value="oldest">Publication date: oldest</option><option value="newest">Publication date: newest</option></select></label>
           <label><span>Find a book</span><input id="book-filter" type="search" placeholder="Title or date"></label>
