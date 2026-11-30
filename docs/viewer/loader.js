@@ -123,7 +123,7 @@
     document.querySelector("#greek-text").setAttribute("aria-label", `${work.sourceLanguageName} text`);
     await loadScript("source-link.js?v=edition-start-2");
     await loadScript("commentary-classifier.js?v=commentary-3gram-1");
-    await loadScript("universal-reuse-viewer.js?v=commentary-3gram-1");
+    await loadScript("universal-reuse-viewer.js?v=reuse-counts-1");
   }
 
   start().catch((error) => {

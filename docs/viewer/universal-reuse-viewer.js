@@ -1054,7 +1054,12 @@
 
   function renderOverview() {
     const visibleTracks = tracks.filter(languageMatches);
-    const quotationSources = new Set(visibleTracks.filter((track) => track.kind === "quotation").map((track) => track.id)).size;
+    const quotationTracks = visibleTracks.filter((track) => track.kind === "quotation");
+    const quotationSources = new Set(quotationTracks.map((track) => track.id)).size;
+    const quotationInstances = quotationTracks.reduce((count, track) =>
+      count + track.notes.filter(sensitivityMatches).length, 0);
+    const allReuseInstances = visibleTracks.reduce((count, track) =>
+      count + track.notes.filter(sensitivityMatches).length, 0);
     const fullEditions = new Set(visibleTracks.filter((track) => track.kind === "edition").map((track) => track.id)).size;
     const partialEditions = new Set(visibleTracks.filter((track) => track.kind === "partial-edition").map((track) => track.id)).size;
     const anthologySources = new Set(visibleTracks.filter((track) => track.kind === "anthology").map((track) => track.id)).size;
@@ -1063,7 +1068,7 @@
     const lexiconSources = new Set(visibleTracks.filter((track) => track.isLexicon).map((track) => track.id)).size;
     const language = state.language === "all" ? "All languages" : (languageNames[state.language] || state.language);
     elements.overviewLanguage.textContent = `${language} · ${state.phraseLength}+ word quotation matches`;
-    elements.quotationCount.textContent = `${quotationSources.toLocaleString()} sources`;
+    elements.quotationCount.textContent = `${quotationInstances.toLocaleString()} quotations of ${allReuseInstances.toLocaleString()} reuse instances · ${quotationSources.toLocaleString()} sources`;
     elements.editionCount.textContent = `${(fullEditions + partialEditions).toLocaleString()} editions · ${fullEditions.toLocaleString()} full + ${partialEditions.toLocaleString()} partial`;
     elements.anthologyCount.textContent = `${anthologySources.toLocaleString()} confirmed · ${anthologyCandidates.toLocaleString()} candidates`;
     elements.commentaryCount.textContent = `${commentarySources.toLocaleString()} provisional sources`;
