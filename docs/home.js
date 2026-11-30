@@ -223,7 +223,7 @@
     const totals = mode.totals;
     const words = mode.matchWords;
     const wordLabel = words === 1 ? "word" : "words";
-    document.querySelector("#corpus-heading").textContent = `${sourceLabel} works in the reuse corpus`;
+    document.querySelector("#corpus-heading").textContent = `Quotations of ${sourceLabel} works in the Harvard Million Book Library`;
     document.querySelector("#work-count").textContent = number(view.workCount);
     document.querySelector("#card-count").textContent = number(view.cardWorkCount);
     document.querySelector("#word-count").textContent = number(totals.wordCount);

@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Browse Greek and Latin works with detected text reuse in the Harvard Institutional Books 1.0 collection.">
-  <title>Perseus Text Reuse — Greek and Latin</title>
+  <meta name="description" content="Explore quotations of Greek and Latin works in Harvard's Institutional Books 1.0.">
+  <title>Quotations of Greek and Latin Works in the Harvard Million Book Library</title>
   <link rel="stylesheet" href="assets/perseus-navigation.css?v=2">
   <link rel="stylesheet" href="home.css?v=toc-metrics-1">
   <script src="assets/perseus-navigation.js?v=2"></script>
   <script src="home-navigation.js?v=combined-corpora-2" defer></script>
-  <script src="home.js?v=toc-metrics-1" defer></script>
+  <script src="home.js?v=homepage-title-1" defer></script>
 </head>
 <body>
   <header class="perseus-shell">
@@ -32,7 +32,7 @@
     <div id="home-browse-navigation"></div>
   </header>
   <main>
-    <section class="hero"><p class="eyebrow">Institutional Books 1.0</p><h1 id="corpus-heading">Greek and Latin works in the reuse corpus</h1><p>Explore quotation density, word-level heatmaps, the most quoted phrases, and the books that reuse each passage.</p><fieldset class="corpus-switcher"><legend>Source corpus</legend><button type="button" data-corpus="both" aria-pressed="true">Greek and Latin</button><button type="button" data-corpus="greek" aria-pressed="false">Greek</button><button type="button" data-corpus="latin" aria-pressed="false">Latin</button></fieldset><dl><div><dt>Works</dt><dd id="work-count">—</dd></div><div><dt>Words</dt><dd id="word-count">—</dd></div><div><dt id="quotation-label">Greek and Latin quotations (5+ words)</dt><dd id="quotation-count">—</dd></div><div><dt>Unique quoting books</dt><dd id="book-count">—</dd></div><div><dt>Languages of quoting books</dt><dd id="language-count">—</dd></div></dl></section>
+    <section class="hero"><h1 id="corpus-heading">Quotations of Greek and Latin works in the Harvard Million Book Library</h1><p>Explore quotation density, word-level heatmaps, the most quoted phrases, and the books that reuse each passage in Harvard's Institutional Books 1.0</p><fieldset class="corpus-switcher"><legend>Source corpus</legend><button type="button" data-corpus="both" aria-pressed="true">Greek and Latin</button><button type="button" data-corpus="greek" aria-pressed="false">Greek</button><button type="button" data-corpus="latin" aria-pressed="false">Latin</button></fieldset><dl><div><dt>Works</dt><dd id="work-count">—</dd></div><div><dt>Words</dt><dd id="word-count">—</dd></div><div><dt id="quotation-label">Greek and Latin quotations (5+ words)</dt><dd id="quotation-count">—</dd></div><div><dt>Unique quoting books</dt><dd id="book-count">—</dd></div><div><dt>Languages of quoting books</dt><dd id="language-count">—</dd></div></dl></section>
     <section class="statistics" aria-labelledby="statistics-title">
       <div class="statistics-heading"><div><p class="eyebrow">Corpus statistics</p><h2 id="statistics-title">What the library quotes</h2></div><div class="statistics-controls"><label for="statistics-match-mode">Match sensitivity</label><select id="statistics-match-mode"><option value="5">Higher precision (5 words)</option><option value="3">Higher recall (3 words)</option></select><label class="relative-exclusion"><input id="exclude-new-testament" type="checkbox"><span>Exclude New Testament works from relative rankings</span></label><p id="statistics-note">Loading corpus rankings…</p></div></div>
       <div class="metric-grid" aria-label="Quotation coverage"><article><span>Quoted-word occurrences</span><strong id="quoted-word-occurrences">—</strong><small id="quoted-word-note">Words counted once for every qualifying 5+ word quotation</small></article><article><span>Distinct source words quoted</span><strong id="distinct-quoted-words">—</strong><small>Word positions touched by at least one qualifying quotation</small></article><article><span>Authors</span><strong id="author-count">—</strong><small>Authors represented by works in the corpus</small></article><article><span>Works with Perseus cards</span><strong id="card-count">—</strong><small>Poetry chunks using canonical card breaks</small></article></div>
