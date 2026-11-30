@@ -29,6 +29,30 @@ assertEqual(
   "hwshpk&seq=103",
   "Bacchae reader should open at the continuous excerpt"
 );
+
+var fullEditionWithInterstitialLeaves = { notes: [] };
+var targetStart = 0;
+for (var firstPage = 17; firstPage <= 141; firstPage += 4) {
+  var pageLength = firstPage >= 137 ? 1120 : 900;
+  fullEditionWithInterstitialLeaves.notes.push({
+    start: targetStart,
+    stop: targetStart + pageLength - 1,
+    url: `hw3q22&seq=${firstPage}`
+  });
+  targetStart += pageLength;
+  fullEditionWithInterstitialLeaves.notes.push({
+    start: targetStart,
+    stop: targetStart + pageLength - 1,
+    url: `hw3q22&seq=${firstPage + 1}`
+  });
+  targetStart += pageLength;
+}
+assertEqual(
+  window.PerseusSourceLinks.representativeSourceNote(fullEditionWithInterstitialLeaves).url,
+  "hw3q22&seq=17",
+  "interstitial scan leaves should not split a continuous full edition"
+);
+
 assertEqual(
   window.PerseusSourceLinks.representativeSourceNote({ notes: [{ start: 10, stop: 20, url: "without-sequence" }] }).url,
   "without-sequence",

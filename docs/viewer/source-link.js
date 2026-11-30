@@ -1,6 +1,8 @@
 (function (root) {
   "use strict";
 
+  const SOURCE_RUN_MAX_GAP = 4;
+
   function sourceSequence(note) {
     const match = String(note.url || "").match(/[?&]seq=(\d+)/u);
     return match ? Number(match[1]) : null;
@@ -26,7 +28,9 @@
 
   // Track notes are ordered by position in the classical source text, not by
   // page in the quoting volume. For edition/anthology title links, find the
-  // strongest consecutive run of source pages and open its first page. This
+  // strongest near-consecutive run of source pages and open its first page.
+  // Small gaps accommodate scans with blank/interstitial leaves between
+  // numbered text pages (for example 17, 18, 21, 22, 25, 26...). This
   // avoids landing on an isolated commentary or index citation merely because
   // it quotes an earlier passage of the source work.
   function representativeSourceNote(track) {
@@ -51,7 +55,7 @@
     const runs = [];
     orderedPages.forEach((page) => {
       const run = runs[runs.length - 1];
-      if (run && page.sequence <= run.pages[run.pages.length - 1].sequence + 1) {
+      if (run && page.sequence <= run.pages[run.pages.length - 1].sequence + SOURCE_RUN_MAX_GAP) {
         run.pages.push(page);
         run.coverage += page.coverage;
       } else {
