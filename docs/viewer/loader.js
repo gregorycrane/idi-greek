@@ -121,7 +121,8 @@
     loading.remove();
     document.querySelector("#phrase-title").textContent = `Most quoted ${work.sourceLanguageName} phrases`;
     document.querySelector("#greek-text").setAttribute("aria-label", `${work.sourceLanguageName} text`);
-    await loadScript("universal-reuse-viewer.js?v=work-labels-1");
+    await loadScript("source-link.js?v=edition-start-1");
+    await loadScript("universal-reuse-viewer.js?v=edition-start-1");
   }
 
   start().catch((error) => {

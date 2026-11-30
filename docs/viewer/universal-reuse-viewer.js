@@ -961,8 +961,10 @@
     const item = document.createElement("li");
     item.className = "overview-source-item";
     const link = document.createElement("a");
-    const firstNote = track.notes[0];
-    link.href = firstNote ? `${track.base}${firstNote.url}` : "#";
+    const sourceNote = ["edition", "anthology"].includes(type)
+      ? window.PerseusSourceLinks.representativeSourceNote(track)
+      : track.notes[0];
+    link.href = sourceNote ? `${track.base}${sourceNote.url}` : "#";
     link.target = "_blank";
     link.rel = "noreferrer";
     link.textContent = track.name;
