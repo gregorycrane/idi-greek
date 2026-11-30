@@ -446,17 +446,50 @@
     const lexiconDivisions = Math.min(8, Math.max(2, Math.ceil(topUnits.length * 0.33)));
     const normalizedTitle = normalizedBibliography(track.name);
     const lexiconTitle = /\b(lexic[a-z]*|dictionary|glossar[a-z]*|thesaur[a-z]*|worterbuch|vocabular[a-z]*|concordan[a-z]*|etymolog[a-z]*)\b/u.test(normalizedTitle);
+    const commentaryNotes = track.notes.filter((note) => sourceWordsInNote(note) >= 3);
+    const commentaryPositions = commentaryNotes.map((note) => (note.start + note.stop) / 2);
+    const commentaryOrderedPositions = [];
+    const commentarySourcePages = [];
+    commentaryNotes.forEach((note, index) => {
+      const match = String(note.url || "").match(/[?&]seq=(\d+)/u);
+      if (match) {
+        commentaryOrderedPositions.push(commentaryPositions[index]);
+        commentarySourcePages.push(Number(match[1]));
+      }
+    });
+    const commentaryBounds = commentaryPositions.reduce((bounds, position) => ({
+      min: Math.min(bounds.min, position),
+      max: Math.max(bounds.max, position)
+    }), { min: Infinity, max: -Infinity });
+    const commentaryBreadth = commentaryPositions.length > 1
+      ? (commentaryBounds.max - commentaryBounds.min) / sequence.data.length
+      : 0;
+    const commentaryDivisionsFound = new Set(commentaryPositions
+      .map((position) => topUnits.findIndex((unit) => position >= unit.start && position <= unit.stop))
+      .filter((index) => index >= 0));
+    const commentaryPageOrderCorrelation = rankCorrelation(commentaryOrderedPositions, commentarySourcePages);
+    const commentaryResult = window.PerseusCommentaryClassifier.classifyCommentaryEvidence({
+      title: normalizedTitle,
+      matches: commentaryNotes.length,
+      breadth: commentaryBreadth,
+      divisions: commentaryDivisionsFound.size,
+      minimumDivisions: commentaryDivisions,
+      pages: new Set(commentarySourcePages).size,
+      pageOrderCorrelation: commentaryPageOrderCorrelation,
+      coverage: track.coverage,
+      medianSpanCharacters: track.medianSpanCharacters
+    });
     track.reuseBreadth = breadth;
     track.reuseDivisionCount = divisions.size;
     track.sourcePageCount = distinctPages;
     track.pageOrderCorrelation = pageOrderCorrelation;
-    track.isCommentaryLike = track.notes.length >= 20
-      && breadth >= 0.25
-      && divisions.size >= commentaryDivisions
-      && distinctPages >= 8
-      && pageOrderCorrelation >= 0.72
-      && track.coverage < 0.35
-      && track.medianSpanCharacters < 250;
+    track.commentaryMatchCount = commentaryNotes.length;
+    track.commentaryBreadth = commentaryBreadth;
+    track.commentaryDivisionCount = commentaryDivisionsFound.size;
+    track.commentarySourcePageCount = new Set(commentarySourcePages).size;
+    track.commentaryPageOrderCorrelation = commentaryPageOrderCorrelation;
+    track.commentaryReason = commentaryResult.reason;
+    track.isCommentaryLike = commentaryResult.matches;
     track.isLexicon = lexiconTitle
       && track.notes.length >= 8
       && breadth >= 0.35
@@ -866,6 +899,7 @@
         return track.kind === "quotation";
       }).forEach((track) => {
         track.notes.forEach((note) => {
+          if (mode === "commentaries" && sourceWordsInNote(note) < 3) return;
           if (mode === "quotations" && !sensitivityMatches(note)) return;
           const start = Math.max(0, Math.min(bins - 1, Math.floor(note.start / textLength * bins)));
           const end = Math.max(start, Math.min(bins - 1, Math.floor(note.stop / textLength * bins)));
@@ -976,7 +1010,7 @@
       details.textContent = `${track.date || "Undated"} · ${(track.coverage * 100).toFixed(track.coverage < 0.1 ? 1 : 0)}% detected coverage`;
     } else if (type === "commentary") {
       status.textContent = ["Commentary-like", track.isEdition ? (track.kind === "edition" ? "Full edition" : "Partial edition") : null, track.isLexicon ? "Lexicon" : null].filter(Boolean).join(" · ");
-      details.textContent = `${track.date || "Undated"} · ${track.notes.length.toLocaleString()} passages · ${(track.reuseBreadth * 100).toFixed(0)}% span · ${(track.pageOrderCorrelation * 100).toFixed(0)}% order score`;
+      details.textContent = `${track.date || "Undated"} · ${track.commentaryMatchCount.toLocaleString()} 3+ word passages · ${(track.commentaryBreadth * 100).toFixed(0)}% span · ${(track.commentaryPageOrderCorrelation * 100).toFixed(0)}% order score · ${track.commentaryReason}`;
     } else if (type === "lexicon") {
       status.textContent = ["Lexicon", track.isEdition ? (track.kind === "edition" ? "Full edition" : "Partial edition") : null, track.isCommentaryLike ? "Commentary-like" : null].filter(Boolean).join(" · ");
       details.textContent = `${track.date || "Undated"} · ${track.notes.length.toLocaleString()} quotations · ${track.reuseDivisionCount.toLocaleString()} divisions · ${(track.pageOrderCorrelation * 100).toFixed(0)}% order score`;
