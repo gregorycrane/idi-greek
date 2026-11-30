@@ -362,12 +362,13 @@
     const title = normalizedBibliography(track.name);
     const authorStem = normalizedBibliography(config.authorName).split(" ").filter(Boolean).pop()?.slice(0, 5);
     const workStem = normalizedBibliography(config.workTitle).split(" ").filter(Boolean).pop()?.slice(0, 5);
+    const candidateWorkStems = [authorStem, workStem].filter((stem) => stem && stem.length >= 4);
     const namedWorkEdition = Boolean(authorStem && workStem && title.includes(authorStem) && title.includes(workStem));
     const explicitPart = /\b(book|books|liber|libri|rhapsod|volume|vol)\b/u.test(title);
     const anthologyTitle = /\b(greek reader|latin reader|classical reader|school reader|chrestomath|greek selections?|selections? from various greek|golden treasury of (ancient )?greek|greek anthology|anthology of (ancient )?greek)\b/u.test(title)
       || Boolean(workStem && title.includes(workStem) && /\b(selections?|selected passages?|extracts?)\b/u.test(title));
     const anthologyCandidateTitle = /\b(reader|reading book|chrestomath|treasury|selections?|selected passages?|extracts?)\b/u.test(title)
-      && /\b(greek|homer|odyss[a-z]*|classical)\b/u.test(title);
+      && (/\b(greek|classical)\b/u.test(title) || candidateWorkStems.some((stem) => title.includes(stem)));
     const selections = anthologyTitle ? anthologySelections(track) : [];
     track.coverage = coverage;
     track.medianSpanCharacters = medianCharacters;
@@ -982,7 +983,7 @@
       const ranges = track.anthologySelections.slice(0, 3).map((selection) =>
         selection.first === selection.last ? selection.first : `${selection.first}–${selection.last}`
       );
-      details.textContent = `${track.date || "Undated"} · Odyssey ${ranges.join(", ")}${track.anthologySelections.length > 3 ? "…" : ""}`;
+      details.textContent = `${track.date || "Undated"} · ${config.workTitle} ${ranges.join(", ")}${track.anthologySelections.length > 3 ? "…" : ""}`;
     } else {
       status.textContent = "Candidate";
       details.textContent = `${track.date || "Undated"} · title match; detected overlap needs review`;
