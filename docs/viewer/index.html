@@ -6,7 +6,7 @@
   <meta name="description" content="Explore Greek and Latin text reuse in the Harvard Institutional Books 1.0 Million Book Library.">
   <title>Perseus Text Reuse Viewer</title>
   <link rel="stylesheet" href="../assets/perseus-navigation.css?v=2">
-  <link rel="stylesheet" href="universal-reuse-viewer.css?v=reference-patterns-1">
+  <link rel="stylesheet" href="universal-reuse-viewer.css?v=scrollable-phrases-1">
   <script src="../assets/perseus-navigation.js?v=2"></script>
   <script src="../assets/language-names.js?v=2"></script>
   <script src="../assets/book-language-overrides.js?v=1"></script>
@@ -107,7 +107,7 @@
 
     <section class="phrase-panel" aria-labelledby="phrase-title">
       <div class="phrase-heading"><div><p class="eyebrow">Ranked reuse spans</p><h2 id="phrase-title">Most quoted phrases</h2></div><div class="phrase-controls"><label class="phrase-scope"><span>Scope</span><select id="phrase-scope"></select></label><label class="phrase-scope"><span>Match sensitivity</span><select id="phrase-length"><option value="5" selected>Higher precision (5 words)</option><option value="3">Higher recall (3 words)</option></select></label></div></div>
-      <p class="phrase-status" id="phrase-status"></p><div class="phrase-list" id="phrase-list" aria-live="polite"></div>
+      <p class="phrase-status" id="phrase-status"></p><div class="phrase-list" id="phrase-list" aria-label="Ranked quoted phrases" aria-live="polite" tabindex="0"></div>
     </section>
 
     <section class="workspace">
