@@ -41,7 +41,7 @@
     if (state.corpus !== "both") params.set("corpus", state.corpus);
     if (state.matchMode !== "5") params.set("ngram", state.matchMode);
     params.set("author", author);
-    return `?${params.toString()}#catalog`;
+    return `?${params.toString()}#work-catalog`;
   }
 
   function updateRoute() {
@@ -50,7 +50,7 @@
     if (state.matchMode !== "5") params.set("ngram", state.matchMode);
     if (state.author) params.set("author", state.author);
     const query = params.toString();
-    history.replaceState(null, "", `${location.pathname}${query ? `?${query}` : ""}${state.author ? "#catalog" : ""}`);
+    history.replaceState(null, "", `${location.pathname}${query ? `?${query}` : ""}${state.author ? "#work-catalog" : ""}`);
   }
 
   function selectAuthor(author, scroll = false) {
@@ -60,7 +60,7 @@
     document.querySelector("#work-search").value = "";
     updateRoute();
     render();
-    if (scroll) document.querySelector("#catalog").scrollIntoView({ behavior: "smooth", block: "start" });
+    if (scroll) document.querySelector("#work-catalog").scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
   function resetWorkRankingLimits() {
@@ -320,7 +320,7 @@
     renderAuthorFilter();
     const works = filteredWorks();
     const metrics = currentWorkMetrics();
-    document.querySelector("#catalog-title").textContent = state.author ? `Works by ${state.author}` : "All works";
+    document.querySelector("#catalog-results-title").textContent = state.author ? `Works by ${state.author}` : "All works";
     document.querySelector("#clear-author").hidden = !state.author;
     document.querySelector("#catalog-metric-note").textContent = state.statistics
       ? `Totals use ${state.matchMode}+ word quotation passages; likely editions are excluded.`

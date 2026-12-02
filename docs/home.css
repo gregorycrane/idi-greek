@@ -80,6 +80,15 @@ h2 { margin:0; color:var(--navy); font:500 2rem/1.1 Georgia,serif; }
 .catalog-summary { display:grid; justify-items:end; gap:.45rem; }
 .catalog-summary button { min-height:34px; padding:.3rem .65rem; color:var(--navy); font-size:.78rem; font-weight:750; cursor:pointer; }
 .catalog-controls { display:grid; grid-template-columns:minmax(260px,1fr) minmax(220px,330px) minmax(190px,260px); gap:1rem; margin:1.3rem 0; padding:1rem; border-radius:10px; background:var(--pmv-nav); }
+.catalog-search .catalog-controls { margin-bottom:0; }
+.catalog-jump { display:inline-flex; align-items:center; min-height:40px; padding:.45rem .8rem; border:1px solid var(--pmv-pill-border); border-radius:7px; color:var(--pmv-link); background:var(--pmv-pill); font-size:.8rem; font-weight:800; text-decoration:none; white-space:nowrap; }
+.catalog-jump:hover { border-color:var(--pmv-link); text-decoration:underline; }
+.page-toc { display:grid; grid-template-columns:minmax(220px,.32fr) minmax(0,1fr); gap:1.5rem; align-items:start; margin-bottom:2rem; padding:1.25rem 1.5rem; border:1px solid var(--line); border-radius:14px; background:#fff; box-shadow:0 14px 38px rgba(25,43,57,.08); }
+.page-toc h2 { font-size:1.45rem; }
+.page-toc-links { display:flex; flex-wrap:wrap; gap:.5rem; }
+.page-toc-links a { padding:.4rem .65rem; border:1px solid var(--pmv-pill-border); border-radius:999px; color:var(--pmv-link); background:var(--pmv-pill); font-size:.78rem; font-weight:750; text-decoration:none; }
+.page-toc-links a:hover { border-color:var(--pmv-link); text-decoration:underline; }
+#statistics,#works-absolute-table,#works-relative-table,#authors-absolute-table,#authors-relative-table,#languages-table,#language-details,#phrases-table,#work-catalog { scroll-margin-top:1rem; }
 label { display:grid; gap:.3rem; color:var(--muted); font-size:.78rem; font-weight:800; letter-spacing:.05em; text-transform:uppercase; }
 input,select,button { min-height:44px; padding:.55rem .7rem; border:1px solid #b9c6ce; border-radius:7px; background:white; font:inherit; }
 .work-list { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.8rem; }
@@ -98,5 +107,5 @@ input,select,button { min-height:44px; padding:.55rem .7rem; border:1px solid #b
 .show-more { display:block; margin:1.2rem auto 0; color:var(--navy); font-weight:750; cursor:pointer; }
 .show-more[hidden] { display:none; }
 footer { padding:0 0 2.5rem; color:var(--muted); font-size:.9rem; }
-@media (max-width:900px) { .work-list{grid-template-columns:repeat(2,minmax(0,1fr));}.catalog-controls{grid-template-columns:1fr 1fr}.catalog-controls label:first-child{grid-column:1/-1}.hero dl,.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr));}.phrase-ranking ol{grid-template-columns:repeat(2,minmax(0,1fr));} }
-@media (max-width:620px) { .catalog-heading,.statistics-heading{align-items:flex-start;flex-direction:column}.statistics-controls{width:100%;grid-template-columns:1fr}.statistics-controls .relative-exclusion{grid-column:auto;justify-content:flex-start}.statistics-controls p{grid-column:auto;text-align:left}.hero{padding-top:3rem}.hero dl,.metric-grid,.ranking-grid,.phrase-ranking ol{grid-template-columns:1fr}.language-ranking-head,.language-ranking li{grid-template-columns:minmax(0,1fr) 5.5rem 7rem;gap:.5rem}.language-details-heading{grid-template-columns:1fr}.language-details-heading label{padding:0}.catalog-controls,.work-list{grid-template-columns:1fr}.catalog,.statistics{padding:1rem} }
+@media (max-width:900px) { .work-list{grid-template-columns:repeat(2,minmax(0,1fr));}.catalog-controls{grid-template-columns:1fr 1fr}.catalog-controls label:first-child{grid-column:1/-1}.page-toc{grid-template-columns:1fr}.hero dl,.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr));}.phrase-ranking ol{grid-template-columns:repeat(2,minmax(0,1fr));} }
+@media (max-width:620px) { .catalog-heading,.statistics-heading{align-items:flex-start;flex-direction:column}.statistics-controls{width:100%;grid-template-columns:1fr}.statistics-controls .relative-exclusion{grid-column:auto;justify-content:flex-start}.statistics-controls p{grid-column:auto;text-align:left}.hero{padding-top:3rem}.hero dl,.metric-grid,.ranking-grid,.phrase-ranking ol{grid-template-columns:1fr}.language-ranking-head,.language-ranking li{grid-template-columns:minmax(0,1fr) 5.5rem 7rem;gap:.5rem}.language-details-heading{grid-template-columns:1fr}.language-details-heading label{padding:0}.catalog-controls,.work-list{grid-template-columns:1fr}.catalog,.statistics,.page-toc{padding:1rem} }
