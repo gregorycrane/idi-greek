@@ -31,7 +31,11 @@
   const languageNames = window.PERSEUS_LANGUAGE_NAMES || {};
   const bookLanguageOverrides = window.PERSEUS_BOOK_LANGUAGE_OVERRIDES || {};
 
-  const tracks = config.trackVariables.flatMap((name) => window[name] || []);
+  const sourceTracks = config.trackVariables.flatMap((name) => window[name] || []);
+  const translationDatasets = config.translationReuseDatasets || [];
+  let translationTracks = [];
+  let translationBookData = null;
+  const translationBookCache = new Map();
   const topUnits = structure[0].notes || [];
 
   function flattenUnits(nodes, ancestors = []) {
@@ -176,8 +180,10 @@
   });
   const noteSourceWordCounts = new WeakMap();
   const phraseCache = new Map();
+  const requestedReuseDataset = new URLSearchParams(location.search).get("reuse");
   const state = {
     chunk: 0, citation: null, language: "all", source: "quotations", query: "",
+    reuseDataset: translationDatasets.some((dataset) => dataset.id === requestedReuseDataset) ? requestedReuseDataset : "source",
     sort: "text", word: null, phrase: null,
     phraseScope: hasProseHierarchy ? `level-${hierarchyLevels.length - 1}` : "chunk",
     phraseLength: 5, limit: PAGE_SIZE,
@@ -195,6 +201,8 @@
     clearWord: document.querySelector("#clear-word"),
     copyCitation: document.querySelector("#copy-citation"),
     greekText: document.querySelector("#greek-text"),
+    heatmapHelp: document.querySelector("#heatmap-help"),
+    heatmapTitle: document.querySelector("#heatmap-title"),
     hierarchyNavigation: document.querySelector("#hierarchy-navigation"),
     languageFilter: document.querySelector("#language-filter"),
     levelPicker: document.querySelector("#level-picker"),
@@ -227,18 +235,38 @@
     phraseLength: document.querySelector("#phrase-length"),
     phraseScope: document.querySelector("#phrase-scope"),
     phraseStatus: document.querySelector("#phrase-status"),
+    phrasePanel: document.querySelector("#phrase-panel"),
     previousChunk: document.querySelector("#previous-chunk"),
     quotationSort: document.querySelector("#quotation-sort"),
     reuseList: document.querySelector("#reuse-list"),
+    reuseTitle: document.querySelector("#reuse-title"),
+    reuseDataset: document.querySelector("#reuse-dataset"),
+    reuseDatasetNote: document.querySelector("#reuse-dataset-note"),
+    reuseDatasetPicker: document.querySelector("#reuse-dataset-picker"),
     sceneCount: document.querySelector("#scene-count"),
     selectionLabel: document.querySelector("#selection-label"),
     selectedWord: document.querySelector("#selected-word"),
     showMore: document.querySelector("#show-more"),
     sourceFilter: document.querySelector("#source-filter"),
     totalReuseCount: document.querySelector("#total-reuse-count"),
+    translationOverviewChart: document.querySelector("#translation-overview-chart"),
+    translationOverviewTitle: document.querySelector("#translation-overview-title"),
+    translationQuotationCount: document.querySelector("#translation-quotation-count"),
     visibleReuseCount: document.querySelector("#visible-reuse-count"),
     wordSelection: document.querySelector("#word-selection")
   };
+
+  function selectedTranslationDataset() {
+    return translationDatasets.find((dataset) => dataset.id === state.reuseDataset) || null;
+  }
+
+  function translationMode() {
+    return Boolean(selectedTranslationDataset());
+  }
+
+  function activeTracks() {
+    return translationMode() ? translationTracks : sourceTracks;
+  }
 
   function chunkLines(chunk) {
     return chunk.lines;
@@ -250,6 +278,123 @@
 
   function overlaps(aStart, aStop, bStart, bStop) {
     return aStart <= bStop && aStop >= bStart;
+  }
+
+  const lineById = new Map(lines.map((line) => [String(line.id), line]));
+  let translationBookError = null;
+
+  function bookForChunk(chunk) {
+    const first = chunk && chunk.lines && chunk.lines[0];
+    return first ? String(first.id).split(".")[0] : null;
+  }
+
+  function translationTracksForBook(data) {
+    const grouped = new Map();
+    (data.matches || []).forEach((match) => {
+      const cts = match.source && match.source.cts;
+      if (!cts) return;
+      const first = lineById.get(`${cts.book}.${cts.startLine}`);
+      const last = lineById.get(`${cts.book}.${cts.endLine}`);
+      if (!first || !last) return;
+      const target = match.target || {};
+      const id = target.hathiTrustId || match.id;
+      if (!grouped.has(id)) {
+        grouped.set(id, {
+          id,
+          name: target.title || target.author || id,
+          author: target.author || "",
+          date: target.date || "",
+          lang: target.language || "und",
+          base: "",
+          kind: "quotation",
+          notes: []
+        });
+      }
+      const sourceText = data.queryText.slice(match.source.begin, match.source.end);
+      grouped.get(id).notes.push({
+        start: first.start,
+        stop: last.stop,
+        url: target.hathiTrustUrl,
+        sloc: "volume",
+        translationReuse: match,
+        translationSourceText: sourceText,
+        translationTargetText: target.text || "",
+        sourceWordCount: sourceText.trim().split(/\s+/u).filter(Boolean).length
+      });
+    });
+    return [...grouped.values()].map((track) => ({
+      ...track,
+      notes: track.notes.sort((left, right) => left.start - right.start || left.stop - right.stop)
+    }));
+  }
+
+  function translationSelectionBounds(note) {
+    const source = note.translationReuse && note.translationReuse.source;
+    return source ? { start: source.begin, stop: source.end - 1 } : null;
+  }
+
+  function translationEdition(note) {
+    const flags = note && note.translationReuse && note.translationReuse.flags || {};
+    const candidate = Object.prototype.hasOwnProperty.call(flags, "translationEditionCandidate")
+      ? Boolean(flags.translationEditionCandidate)
+      : Boolean(flags.wholeBookReuseCandidate);
+    return {
+      candidate,
+      kind: flags.translationEditionKind || (candidate ? "full" : null),
+      reason: flags.translationEditionReason || null
+    };
+  }
+
+  function noteOverlapsSelection(note, selection, complete = false) {
+    if (!selection) return true;
+    if (selection.space === "translation") {
+      const bounds = translationSelectionBounds(note);
+      if (!bounds) return false;
+      return complete
+        ? bounds.start <= selection.start && bounds.stop >= selection.stop
+        : overlaps(bounds.start, bounds.stop, selection.start, selection.stop);
+    }
+    return complete
+      ? note.start <= selection.start && note.stop >= selection.stop
+      : overlaps(note.start, note.stop, selection.start, selection.stop);
+  }
+
+  function requestTranslationBook(chunk) {
+    const dataset = selectedTranslationDataset();
+    if (!dataset) return true;
+    const book = bookForChunk(chunk);
+    if (translationBookData && String(translationBookData.book) === book) return true;
+    translationBookError = null;
+    const summary = (dataset.manifest.books || []).find((item) => String(item.book) === book);
+    if (!summary) {
+      translationBookError = `No ${dataset.title} reuse data are available for book ${book}.`;
+      translationTracks = [];
+      return true;
+    }
+    const key = `${dataset.id}:${book}`;
+    if (!translationBookCache.has(key)) {
+      translationBookCache.set(key, fetch(`${dataset.dataRoot}${summary.file}`).then((response) => {
+        if (!response.ok) throw new Error(`Could not load translation reuse for book ${book}`);
+        return response.json();
+      }));
+    }
+    translationBookCache.get(key).then((data) => {
+      if (state.reuseDataset !== dataset.id || bookForChunk(cardChunks[state.chunk]) !== book) return;
+      translationBookData = data;
+      translationTracks = translationTracksForBook(data);
+      if (state.word && state.word.space === "translation" && !state.word.text) {
+        state.word.text = data.queryText.slice(state.word.start, state.word.stop + 1);
+      }
+      translationBookError = null;
+      populateLanguageOptions();
+      render();
+    }).catch((error) => {
+      translationBookData = { book };
+      translationTracks = [];
+      translationBookError = error.message;
+      render();
+    });
+    return false;
   }
 
   function displayGreek(value) {
@@ -395,7 +540,7 @@
     track.isAnthologyCandidate = anthologyCandidateTitle && !track.isEdition && !track.isAnthology;
   }
 
-  tracks.forEach(classifyTrack);
+  sourceTracks.forEach(classifyTrack);
 
   function ordinalRanks(values) {
     const order = values.map((value, index) => ({ value, index })).sort((left, right) => left.value - right.value);
@@ -496,9 +641,22 @@
       && divisions.size >= lexiconDivisions;
   }
 
-  tracks.forEach(classifyReusePattern);
+  sourceTracks.forEach(classifyReusePattern);
 
-  function sourceMatches(track) {
+  function sourceMatches(track, note = null) {
+    if (translationMode()) {
+      if (!note) {
+        if (state.source === "all") return true;
+        if (state.source === "editions") return track.notes.some((item) => translationEdition(item).candidate);
+        if (state.source === "quotations") return track.notes.some((item) => !translationEdition(item).candidate);
+        return false;
+      }
+      const edition = translationEdition(note);
+      if (state.source === "all") return true;
+      if (state.source === "editions") return edition.candidate;
+      if (state.source === "quotations") return !edition.candidate;
+      return false;
+    }
     if (state.source === "all") return true;
     if (state.source === "editions") return track.isEdition;
     if (state.source === "anthologies") return track.isAnthology;
@@ -535,8 +693,8 @@
     [...elements.languageFilter.options].forEach((option) => {
       if (option.value !== "all") counts.set(option.value, 0);
     });
-    matches.forEach(({ track }) => {
-      if (!sourceMatches(track)) return;
+    matches.forEach(({ track, note }) => {
+      if (!sourceMatches(track, note)) return;
       const language = trackLanguage(track);
       counts.set(language, (counts.get(language) || 0) + 1);
     });
@@ -549,6 +707,11 @@
   }
 
   function scopeLabel() {
+    if (translationMode()) {
+      if (state.source === "editions") return "likely translation editions";
+      if (state.source === "all") return "translation reuse sources";
+      return "translation quotation sources";
+    }
     if (state.source === "editions") return "edition sources";
     if (state.source === "anthologies") return "anthologies";
     if (state.source === "commentaries") return "commentary-like sources";
@@ -599,6 +762,7 @@
   }
 
   function sourceWordsInNote(note) {
+    if (note.translationReuse) return note.sourceWordCount;
     if (noteSourceWordCounts.has(note)) return noteSourceWordCounts.get(note);
     const first = lowerBound(sourceTokens, note.start, "start");
     const afterLast = lowerBound(sourceTokens, note.stop + 1, "stop");
@@ -618,7 +782,7 @@
 
     const tokens = sourceTokens.filter((token) => token.start >= scope.start && token.stop <= scope.stop);
     const notes = [];
-    tracks.forEach((track) => {
+    activeTracks().forEach((track) => {
       if (!sourceMatches(track) || !languageMatches(track)) return;
       track.notes.forEach((note) => {
         if (sensitivityMatches(note) && overlaps(note.start, note.stop, scope.start, scope.stop)) notes.push({ track, note });
@@ -729,7 +893,7 @@
   function matchesForChunk(chunk) {
     const bounds = chunkBounds(chunk);
     const matches = [];
-    tracks.forEach((track) => {
+    activeTracks().forEach((track) => {
       track.notes.forEach((note) => {
         if (sensitivityMatches(note) && overlaps(note.start, note.stop, bounds.start, bounds.stop)) {
           matches.push({ track, note });
@@ -770,6 +934,10 @@
   }
 
   function renderText(chunk, matches) {
+    if (translationMode()) {
+      renderTranslationText(chunk, matches);
+      return;
+    }
     const selected = chunkLines(chunk);
     const counts = selected.map((line) => lineMatchCount(line, matches));
     const tokenized = selected.map((line) => {
@@ -813,7 +981,7 @@
           const word = document.createElement("button");
           word.type = "button";
           word.className = `word-heat ${heatClass(token.count, thresholds)}`;
-          if (state.word && state.word.start === wordStart && state.word.stop === wordStop) {
+          if (state.word && state.word.space !== "translation" && state.word.start === wordStart && state.word.stop === wordStop) {
             word.classList.add("is-selected");
           }
           word.textContent = displayGreek(token.text);
@@ -824,7 +992,7 @@
           word.dataset.start = String(wordStart);
           word.dataset.stop = String(wordStop);
           word.dataset.line = line.id;
-          word.setAttribute("aria-pressed", String(Boolean(state.word && state.word.start === wordStart && state.word.stop === wordStop)));
+          word.setAttribute("aria-pressed", String(Boolean(state.word && state.word.space !== "translation" && state.word.start === wordStart && state.word.stop === wordStop)));
           word.setAttribute("aria-label", `${displayGreek(token.text)}, ${token.count} matching ${token.count === 1 ? "passage" : "passages"}; show passages`);
           text.append(word);
           cursor = token.stop;
@@ -844,10 +1012,96 @@
     );
   }
 
+  function renderTranslationText(chunk, matches) {
+    const dataset = selectedTranslationDataset();
+    const storedLines = translationBookData && translationBookData.translationLines || [];
+    const byLine = new Map(storedLines.map((line) => [String(line.id), line]));
+    const selected = chunkLines(chunk)
+      .map((line) => ({ greekLine: line, translationLine: byLine.get(String(line.name)) }))
+      .filter((item) => item.translationLine);
+    const tokenized = selected.map(({ translationLine }) => ({
+      raw: translationLine.text,
+      tokens: translationLine.tokens.map((token) => {
+        const mapped = token.queryStart !== null && token.queryEnd !== null;
+        const count = mapped ? matches.reduce((total, item) => {
+          const bounds = translationSelectionBounds(item.note);
+          return total + Number(bounds && overlaps(token.queryStart, token.queryEnd - 1, bounds.start, bounds.stop));
+        }, 0) : 0;
+        return { ...token, count, mapped };
+      })
+    }));
+    const thresholds = heatThresholds(tokenized);
+    elements.greekText.lang = dataset ? dataset.language : "eng";
+    elements.greekText.replaceChildren(...selected.map(({ greekLine, translationLine }, index) => {
+      const item = document.createElement("li");
+      const lineMatches = new Set();
+      matches.forEach((match) => {
+        const bounds = translationSelectionBounds(match.note);
+        const lineOverlap = bounds && translationLine.tokens.some((token) =>
+          token.queryStart !== null && overlaps(token.queryStart, token.queryEnd - 1, bounds.start, bounds.stop)
+        );
+        if (lineOverlap) lineMatches.add(match);
+      });
+      item.dataset.line = greekLine.id;
+      item.dataset.matches = String(lineMatches.size);
+      item.title = lineMatches.size
+        ? `${lineMatches.size} reuse passages overlap this English line`
+        : "No detected reuse overlaps this English line";
+
+      const number = document.createElement("span");
+      number.className = "line-number";
+      number.textContent = translationLine.id;
+
+      const text = document.createElement("span");
+      text.className = "line-text";
+      text.lang = dataset ? dataset.language : "eng";
+      let cursor = 0;
+      tokenized[index].tokens.forEach((token) => {
+        if (token.start > cursor) text.append(document.createTextNode(tokenized[index].raw.slice(cursor, token.start)));
+        if (!token.mapped) {
+          text.append(document.createTextNode(tokenized[index].raw.slice(token.start, token.end)));
+        } else {
+          const word = document.createElement("button");
+          word.type = "button";
+          word.className = `word-heat ${heatClass(token.count, thresholds)}`;
+          if (state.word && state.word.space === "translation" && state.word.start === token.queryStart && state.word.stop === token.queryEnd - 1) {
+            word.classList.add("is-selected");
+          }
+          word.textContent = tokenized[index].raw.slice(token.start, token.end);
+          word.title = token.count
+            ? `${token.count} translation reuse passages overlap this word; select to inspect`
+            : "No detected translation reuse overlaps this word";
+          word.dataset.matches = String(token.count);
+          word.dataset.start = String(token.queryStart);
+          word.dataset.stop = String(token.queryEnd - 1);
+          word.dataset.line = greekLine.id;
+          word.dataset.space = "translation";
+          word.setAttribute("aria-pressed", String(Boolean(
+            state.word && state.word.space === "translation"
+            && state.word.start === token.queryStart && state.word.stop === token.queryEnd - 1
+          )));
+          text.append(word);
+        }
+        cursor = token.end;
+      });
+      if (cursor < tokenized[index].raw.length) text.append(document.createTextNode(tokenized[index].raw.slice(cursor)));
+
+      const count = document.createElement("span");
+      count.className = "line-count";
+      count.textContent = lineMatches.size ? String(lineMatches.size) : "";
+      item.append(number, text, count);
+      return item;
+    }));
+  }
+
   function matchesInScope(matches) {
-    return matches.filter(({ track }) =>
-      sourceMatches(track) && languageMatches(track)
+    return matches.filter(({ track, note }) =>
+      sourceMatches(track, note) && languageMatches(track)
     );
+  }
+
+  function overviewLanguageMatches(track) {
+    return translationMode() || languageMatches(track);
   }
 
   function renderOverviewChart(canvas, mode) {
@@ -889,11 +1143,43 @@
     const chartTop = 31;
     const chartBottom = height - 8;
     const chartHeight = chartBottom - chartTop;
-    if (["quotations", "commentaries", "lexica"].includes(mode)) {
+    if (mode === "translation") {
+      const dataset = selectedTranslationDataset() || translationDatasets[0];
+      const bins = Math.max(160, Math.floor(width / 3));
+      const totals = new Float64Array(bins);
+      if (dataset) {
+        (dataset.manifest.books || []).forEach((book) => {
+          (book.quotationLineCounts || []).forEach((count, index) => {
+            if (!count) return;
+            const line = lineById.get(`${book.book}.${index + 1}`);
+            if (!line) return;
+            const start = Math.max(0, Math.min(bins - 1, Math.floor(line.start / textLength * bins)));
+            const end = Math.max(start, Math.min(bins - 1, Math.floor(line.stop / textLength * bins)));
+            for (let bin = start; bin <= end; bin += 1) totals[bin] = Math.max(totals[bin], count);
+          });
+        });
+      }
+      const maximum = Math.max(1, ...totals);
+      context.beginPath();
+      context.moveTo(0, chartBottom);
+      totals.forEach((value, index) => {
+        context.lineTo(index / (bins - 1) * width, chartBottom - value / maximum * chartHeight);
+      });
+      context.lineTo(width, chartBottom);
+      context.closePath();
+      const gradient = context.createLinearGradient(0, chartTop, 0, chartBottom);
+      gradient.addColorStop(0, "#b15b3d");
+      gradient.addColorStop(1, "#dd9b79");
+      context.fillStyle = gradient;
+      context.fill();
+      context.strokeStyle = "#843d26";
+      context.lineWidth = 1;
+      context.stroke();
+    } else if (["quotations", "commentaries", "lexica"].includes(mode)) {
       const bins = Math.max(160, Math.floor(width / 3));
       const changes = new Int32Array(bins + 1);
-      tracks.filter((track) => {
-        if (!languageMatches(track)) return false;
+      sourceTracks.filter((track) => {
+        if (!overviewLanguageMatches(track)) return false;
         if (mode === "commentaries") return track.isCommentaryLike;
         if (mode === "lexica") return track.isLexicon;
         return track.kind === "quotation";
@@ -935,9 +1221,9 @@
       context.stroke();
     } else if (mode === "editions") {
       const counts = overviewBands.map((band) => ({
-        full: tracks.filter((track) => track.kind === "edition" && languageMatches(track)
+        full: sourceTracks.filter((track) => track.kind === "edition" && overviewLanguageMatches(track)
           && track.notes.some((note) => overlaps(note.start, note.stop, band.start, band.stop))).length,
-        partial: tracks.filter((track) => track.kind === "partial-edition" && languageMatches(track)
+        partial: sourceTracks.filter((track) => track.kind === "partial-edition" && overviewLanguageMatches(track)
           && track.notes.some((note) => overlaps(note.start, note.stop, band.start, band.stop))).length
       }));
       const maximum = Math.max(1, ...counts.map((count) => count.full + count.partial));
@@ -952,7 +1238,7 @@
         context.fillRect(left, chartBottom - fullHeight - partialHeight, Math.max(1, right - left), partialHeight);
       });
     } else {
-      const anthologyTracks = tracks.filter((track) => track.kind === "anthology" && languageMatches(track));
+      const anthologyTracks = sourceTracks.filter((track) => track.kind === "anthology" && overviewLanguageMatches(track));
       const counts = overviewBands.map((band) => new Set(anthologyTracks.filter((track) =>
         track.anthologySelections.some((selection) => overlaps(selection.start, selection.stop, band.start, band.stop))
       ).map((track) => track.id)).size);
@@ -1053,7 +1339,7 @@
   }
 
   function renderOverview() {
-    const visibleTracks = tracks.filter(languageMatches);
+    const visibleTracks = sourceTracks.filter(overviewLanguageMatches);
     const quotationTracks = visibleTracks.filter((track) => track.kind === "quotation");
     const quotationSources = new Set(quotationTracks.map((track) => track.id)).size;
     const quotationInstances = quotationTracks.reduce((count, track) =>
@@ -1067,16 +1353,28 @@
     const commentarySources = new Set(visibleTracks.filter((track) => track.isCommentaryLike).map((track) => track.id)).size;
     const lexiconSources = new Set(visibleTracks.filter((track) => track.isLexicon).map((track) => track.id)).size;
     const language = state.language === "all" ? "All languages" : (languageNames[state.language] || state.language);
-    elements.overviewLanguage.textContent = `${language} · ${state.phraseLength}+ word quotation matches`;
+    elements.overviewLanguage.textContent = translationMode()
+      ? "Greek reuse and translation reuse shown separately"
+      : `${language} · ${state.phraseLength}+ word quotation matches`;
     elements.quotationCount.textContent = `${quotationInstances.toLocaleString()} quotations of ${allReuseInstances.toLocaleString()} reuse instances · ${quotationSources.toLocaleString()} sources`;
     elements.editionCount.textContent = `${(fullEditions + partialEditions).toLocaleString()} editions · ${fullEditions.toLocaleString()} full + ${partialEditions.toLocaleString()} partial`;
     elements.anthologyCount.textContent = `${anthologySources.toLocaleString()} confirmed · ${anthologyCandidates.toLocaleString()} candidates`;
     elements.commentaryCount.textContent = `${commentarySources.toLocaleString()} provisional sources`;
     elements.lexiconCount.textContent = `${lexiconSources.toLocaleString()} title-confirmed volumes`;
+    const comparisonDataset = selectedTranslationDataset() || translationDatasets[0];
+    elements.translationOverviewChart.hidden = !comparisonDataset;
+    if (comparisonDataset) {
+      elements.translationOverviewTitle.textContent = `${comparisonDataset.title} quotation flicker chart`;
+      const editionRecords = comparisonDataset.manifest.translationEditionRecordCount
+        ?? comparisonDataset.manifest.wholeBookReuseCandidateCount
+        ?? 0;
+      const translationQuotations = comparisonDataset.manifest.recordCount - editionRecords;
+      elements.translationQuotationCount.textContent = `${translationQuotations.toLocaleString()} reuse passages`;
+    }
     renderOverviewSourceBrowsers(visibleTracks);
     elements.overviewCharts.forEach((canvas) => renderOverviewChart(canvas, canvas.dataset.mode));
     document.querySelectorAll(".overview-chart").forEach((chart) => {
-      chart.classList.toggle("is-active", chart.dataset.source === state.source);
+      chart.classList.toggle("is-active", chart.dataset.source === (translationMode() ? "translation" : state.source));
     });
     const chunk = cardChunks[state.chunk];
     elements.overviewSelection.textContent = `Current ${CHUNK_TERM}: ${chunk.label}`;
@@ -1086,9 +1384,9 @@
     const query = state.query.trim().toLocaleLowerCase();
     return matches.filter(({ track, note }) => {
       const trackLanguageMatches = languageMatches(track);
-      const sourceTypeMatches = sourceMatches(track);
-      const wordMatches = !state.word || overlaps(note.start, note.stop, state.word.start, state.word.stop);
-      const phraseMatches = !state.phrase || (note.start <= state.phrase.start && note.stop >= state.phrase.stop);
+      const sourceTypeMatches = sourceMatches(track, note);
+      const wordMatches = noteOverlapsSelection(note, state.word);
+      const phraseMatches = noteOverlapsSelection(note, state.phrase, true);
       const queryMatches = !query || `${track.name} ${track.date}`.toLocaleLowerCase().includes(query);
       return sourceTypeMatches && trackLanguageMatches && wordMatches && phraseMatches && queryMatches;
     });
@@ -1105,6 +1403,25 @@
   function renderReuseQuote(note) {
     const quote = document.createElement("blockquote");
     quote.className = "reuse-quote";
+    if (note.translationReuse) {
+      const dataset = selectedTranslationDataset();
+      quote.lang = dataset ? dataset.language : "eng";
+      quote.setAttribute("aria-label", "Passage in the searched translation");
+      const selection = state.word && state.word.space === "translation" ? state.word : null;
+      const source = note.translationReuse.source;
+      if (appendLineatedTranslationSource(quote, note, selection)) return quote;
+      if (!selection || !noteOverlapsSelection(note, selection)) {
+        quote.textContent = note.translationSourceText;
+      } else {
+        const highlightStart = Math.max(source.begin, selection.start) - source.begin;
+        const highlightStop = Math.min(source.end - 1, selection.stop) - source.begin;
+        quote.append(document.createTextNode(note.translationSourceText.slice(0, highlightStart)));
+        const selected = document.createElement("mark");
+        selected.textContent = note.translationSourceText.slice(highlightStart, highlightStop + 1);
+        quote.append(selected, document.createTextNode(note.translationSourceText.slice(highlightStop + 1)));
+      }
+      return quote;
+    }
     quote.lang = SOURCE_LANGUAGE;
     quote.setAttribute("aria-label", `Matched ${SOURCE_LANGUAGE_NAME} quotation`);
 
@@ -1125,6 +1442,132 @@
     return quote;
   }
 
+  function reuseQuoteLabel(text) {
+    const label = document.createElement("p");
+    label.className = "reuse-quote-label";
+    label.textContent = text;
+    return label;
+  }
+
+  function translationSourceLineSegments(note) {
+    const source = note.translationReuse && note.translationReuse.source;
+    const storedLines = translationBookData && translationBookData.translationLines || [];
+    if (!source || !storedLines.length) return [];
+    return storedLines.flatMap((line) => {
+      const tokens = line.tokens || [];
+      const matchedIndexes = tokens.flatMap((token, index) => (
+        token.queryStart !== null
+        && token.queryEnd !== null
+        && token.queryStart < source.end
+        && token.queryEnd > source.begin
+          ? [index]
+          : []
+      ));
+      if (!matchedIndexes.length) return [];
+      return [{
+        text: line.text,
+        start: 0,
+        stop: line.text.length,
+        tokens: matchedIndexes.map((index) => tokens[index]),
+        lineTokens: tokens
+      }];
+    });
+  }
+
+  function appendLineatedTranslationSource(quote, note, selection) {
+    const segments = translationSourceLineSegments(note);
+    if (!segments.length) return false;
+    segments.forEach((segment, index) => {
+      if (index) quote.append(document.createTextNode("\n"));
+      const selectedTokens = selection ? segment.tokens.filter((token) => (
+        token.queryStart !== null
+        && token.queryEnd !== null
+        && token.queryStart <= selection.stop
+        && token.queryEnd > selection.start
+      )) : [];
+      if (!selectedTokens.length) {
+        quote.append(document.createTextNode(segment.text));
+        return;
+      }
+      const highlightStart = Math.max(segment.start, selectedTokens[0].start) - segment.start;
+      const highlightStop = Math.min(segment.stop, selectedTokens[selectedTokens.length - 1].end) - segment.start;
+      quote.append(document.createTextNode(segment.text.slice(0, highlightStart)));
+      const selected = document.createElement("mark");
+      selected.textContent = segment.text.slice(highlightStart, highlightStop);
+      quote.append(selected, document.createTextNode(segment.text.slice(highlightStop)));
+    });
+    return true;
+  }
+
+  function normalizedEnglishToken(value) {
+    return String(value || "")
+      .replace(/[œŒ]/gu, "oe")
+      .replace(/[æÆ]/gu, "ae")
+      .replace(/ſ/gu, "s")
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/gu, "")
+      .toLocaleLowerCase()
+      .replace(/['’]/gu, "");
+  }
+
+  function englishDisplayTokens(text) {
+    return [...String(text || "").matchAll(/[^\W_]+(?:['’][^\W_]+)*/gu)].map((match) => ({
+      value: normalizedEnglishToken(match[0]),
+      start: match.index,
+      end: match.index + match[0].length
+    }));
+  }
+
+  function lineatedTargetOcr(note) {
+    const text = String(note.translationTargetText || "").replace(/\r\n?/gu, "\n").trim();
+    const segments = translationSourceLineSegments(note);
+    const targetTokens = englishDisplayTokens(text);
+    if (segments.length < 2 || !targetTokens.length) {
+      return text.replace(/[ \t]{2,}/gu, "\n").replace(/\n{3,}/gu, "\n\n");
+    }
+    let targetCursor = 0;
+    const mappedByLine = segments.map((segment) => (segment.lineTokens || []).flatMap((token) => {
+      const sourceValue = normalizedEnglishToken(segment.text.slice(token.start, token.end));
+      let found = -1;
+      const searchStop = Math.min(targetTokens.length, targetCursor + 20);
+      for (let index = targetCursor; index < searchStop; index += 1) {
+        if (targetTokens[index].value === sourceValue) {
+          found = index;
+          break;
+        }
+      }
+      if (found < 0) return [];
+      targetCursor = found + 1;
+      return [found];
+    }));
+    const breakOffsets = mappedByLine.slice(0, -1).flatMap((mapped) => {
+      if (!mapped.length) return [];
+      const lastTokenIndex = mapped[mapped.length - 1];
+      const nextToken = targetTokens[lastTokenIndex + 1];
+      return [nextToken ? nextToken.start : targetTokens[lastTokenIndex].end];
+    });
+    if (!breakOffsets.length) {
+      return text.replace(/[ \t]{2,}/gu, "\n").replace(/\n{3,}/gu, "\n\n");
+    }
+    const lines = [];
+    let start = 0;
+    breakOffsets.forEach((stop) => {
+      lines.push(text.slice(start, stop).trim());
+      start = stop;
+    });
+    lines.push(text.slice(start).trim());
+    return lines.filter(Boolean).join("\n");
+  }
+
+  function renderTargetOcr(note) {
+    const quote = document.createElement("blockquote");
+    quote.className = "reuse-quote reuse-target-quote";
+    quote.lang = note.translationReuse.target.language || "und";
+    quote.setAttribute("aria-label", "Matched OCR in the quoting book");
+    quote.textContent = lineatedTargetOcr(note);
+    return quote;
+  }
+
   function renderMatches(matches) {
     const filtered = sortFilteredMatches(filteredMatches(matches));
     const visible = filtered.slice(0, state.limit);
@@ -1141,7 +1584,9 @@
     if (!visible.length) {
       const empty = document.createElement("div");
       empty.className = "empty-state";
-      empty.innerHTML = "<strong>No matching books</strong><span>Try another source type, language, or search term.</span>";
+      empty.innerHTML = translationBookError
+        ? `<strong>Translation reuse unavailable</strong><span>${translationBookError}</span>`
+        : "<strong>No matching books</strong><span>Try another source type, language, or search term.</span>";
       elements.reuseList.replaceChildren(empty);
     } else {
       elements.reuseList.replaceChildren(
@@ -1151,12 +1596,17 @@
 
           const meta = document.createElement("p");
           meta.className = "reuse-meta";
-          const primarySourceType = {
+          const translationEditionType = note.translationReuse ? translationEdition(note) : null;
+          const primarySourceType = note.translationReuse
+            ? (translationEditionType.candidate
+              ? `Likely ${translationEditionType.kind === "partial" ? "partial" : "full"} translation edition`
+              : "Translation quotation")
+            : ({
             edition: "Full edition",
             "partial-edition": "Partial edition",
             anthology: "Anthology selection",
             quotation: "Quotation"
-          }[track.kind];
+          }[track.kind]);
           const sourceType = state.source === "commentaries"
             ? `Commentary-like · ${primarySourceType}`
             : (state.source === "lexica" ? `Lexicon · ${primarySourceType}` : primarySourceType);
@@ -1164,11 +1614,15 @@
           meta.textContent = `${lineRangeForNote(note)} · ${sourceType} · ${languageNames[language] || language} · ${track.date || "Undated"}`;
 
           const title = document.createElement("h3");
-          title.textContent = track.name;
+          title.textContent = note.translationReuse && track.author
+            ? `${track.author}, ${track.name}`
+            : track.name;
 
           const spanMeta = document.createElement("p");
           spanMeta.className = "reuse-span-meta";
-          const wordCount = sequence.data.slice(note.start, note.stop + 1).trim().split(/\s+/u).filter(Boolean).length;
+          const wordCount = note.translationReuse
+            ? note.sourceWordCount
+            : sequence.data.slice(note.start, note.stop + 1).trim().split(/\s+/u).filter(Boolean).length;
           spanMeta.textContent = `Matched ${track.kind === "anthology" ? "selection" : "passage"} · ${wordCount.toLocaleString()} ${wordCount === 1 ? "word" : "words"}`;
 
           const quote = renderReuseQuote(note);
@@ -1179,7 +1633,21 @@
           link.rel = "noreferrer";
           link.textContent = `Open ${note.sloc || "page"} in HathiTrust`;
 
-          card.append(meta, title, spanMeta, quote, link);
+          if (note.translationReuse) {
+            const dataset = selectedTranslationDataset();
+            card.append(
+              meta,
+              title,
+              spanMeta,
+              reuseQuoteLabel(dataset ? `${dataset.title} passage` : "Translation passage"),
+              quote,
+              reuseQuoteLabel("Matched OCR in the quoting book"),
+              renderTargetOcr(note),
+              link
+            );
+          } else {
+            card.append(meta, title, spanMeta, quote, link);
+          }
           return card;
         })
       );
@@ -1194,6 +1662,7 @@
     params.set("work", `${AUTHOR_ID}.${WORK_ID}`);
     const passage = state.citation || cardChunks[state.chunk].lines[0].id;
     params.set("passage", passage);
+    if (state.reuseDataset !== "source") params.set("reuse", state.reuseDataset);
     if (state.language !== "all") params.set("lang", state.language);
     if (state.source !== "quotations") params.set("source", state.source);
     if (state.sort !== "text") params.set("sort", state.sort);
@@ -1219,6 +1688,19 @@
 
   function render() {
     const chunk = cardChunks[state.chunk];
+    configureReuseMode();
+    if (translationMode() && !requestTranslationBook(chunk)) {
+      const loading = document.createElement("div");
+      loading.className = "empty-state";
+      loading.innerHTML = "<strong>Loading translation reuse</strong><span>Fetching the current book only…</span>";
+      elements.reuseList.replaceChildren(loading);
+      elements.visibleReuseCount.textContent = "…";
+      elements.totalReuseCount.textContent = "…";
+      renderText(chunk, []);
+      renderOverview();
+      updateRoute();
+      return;
+    }
     const matches = matchesForChunk(chunk);
     updateLanguageOptions(matches);
     const heatMatches = matchesInScope(matches);
@@ -1226,18 +1708,20 @@
     const firstLine = selectedLines[0] ? selectedLines[0].name : "1";
     const lastLine = selectedLines[selectedLines.length - 1] ? selectedLines[selectedLines.length - 1].name : "—";
     elements.chunkSelect.value = String(state.chunk);
-    elements.chunkKind.textContent = chunk.parent ? `${titleCase(PARENT_TERM)} ${chunk.parent}` : titleCase(CHUNK_TERM);
+    elements.chunkKind.textContent = translationMode()
+      ? `${selectedTranslationDataset().title} · ${chunk.parent ? `${titleCase(PARENT_TERM)} ${chunk.parent}` : titleCase(CHUNK_TERM)}`
+      : (chunk.parent ? `${titleCase(PARENT_TERM)} ${chunk.parent}` : titleCase(CHUNK_TERM));
     elements.chunkTitle.textContent = `${titleCase(CHUNK_TERM)} ${chunk.label}${firstLine === lastLine ? "" : ` · ${firstLine}–${lastLine}`}`;
     elements.chunkSummary.textContent = `${heatMatches.length.toLocaleString()} detected reuse passages in ${new Set(heatMatches.map(({ track }) => track.id)).size.toLocaleString()} ${scopeLabel()} overlap this ${CHUNK_TERM}${state.language === "all" ? "" : ` in ${languageNames[state.language] || state.language}`}.`;
-    elements.totalReuseCount.textContent = tracks
+    elements.totalReuseCount.textContent = activeTracks()
       .filter((track) => sourceMatches(track) && languageMatches(track))
-      .reduce((total, track) => total + track.notes.filter(sensitivityMatches).length, 0)
+      .reduce((total, track) => total + track.notes.filter((note) => sourceMatches(track, note) && sensitivityMatches(note)).length, 0)
       .toLocaleString();
     elements.previousChunk.disabled = state.chunk === 0;
     elements.nextChunk.disabled = state.chunk === cardChunks.length - 1;
     renderHierarchyNavigation();
     renderOverview();
-    renderPhrases();
+    if (!translationMode()) renderPhrases();
     renderText(chunk, heatMatches);
     renderMatches(matches);
     updateRoute();
@@ -1346,23 +1830,10 @@
     }));
   }
 
-  function populateControls() {
-    populateChunkControls();
-    if (hasProseHierarchy) {
-      elements.levelPicker.hidden = false;
-      elements.levelPicker.closest(".chunk-nav").classList.add("has-levels");
-      elements.chunkLevel.replaceChildren(...hierarchyTerms.map((term, index) => {
-        const option = document.createElement("option");
-        option.value = String(index);
-        option.textContent = titleCase(term);
-        option.selected = index === selectedChunkLevel;
-        return option;
-      }));
-    }
-    populatePhraseScopes();
-
-    const languages = [...new Set(tracks.map(trackLanguage).filter(Boolean))]
+  function populateLanguageOptions() {
+    const languages = [...new Set(activeTracks().map(trackLanguage).filter(Boolean))]
       .sort((left, right) => (languageNames[left] || left).localeCompare(languageNames[right] || right));
+    if (state.language !== "all" && !languages.includes(state.language)) state.language = "all";
     const all = document.createElement("option");
     all.value = "all";
     all.textContent = "All languages";
@@ -1377,6 +1848,67 @@
         return option;
       })
     );
+    elements.languageFilter.value = state.language;
+  }
+
+  function configureReuseMode() {
+    const dataset = selectedTranslationDataset();
+    elements.phrasePanel.hidden = Boolean(dataset);
+    elements.reuseTitle.textContent = dataset ? "Translation reuse" : "Text reuse";
+    elements.heatmapTitle.textContent = dataset ? "English word-level heatmap" : `${SOURCE_LANGUAGE_NAME} word-level heatmap`;
+    elements.heatmapHelp.textContent = dataset
+      ? "Select an English word to inspect its reuse passages."
+      : "Select a word to inspect its passages.";
+    elements.greekText.setAttribute("aria-label", dataset ? `${dataset.title} English text` : `${SOURCE_LANGUAGE_NAME} source text`);
+    elements.reuseDataset.value = state.reuseDataset;
+    elements.reuseDatasetNote.textContent = dataset
+      ? `Pope matches are projected onto the corresponding Odyssey CTS lines. Only the current book's detailed matches are loaded.`
+      : `Matches against the ${SOURCE_LANGUAGE_NAME} source text.`;
+    const labels = {
+      quotations: dataset ? "Translation quotations" : "Quotations",
+      editions: dataset ? "Likely translation editions" : "Editions"
+    };
+    [...elements.sourceFilter.options].forEach((option) => {
+      if (labels[option.value]) option.textContent = labels[option.value];
+      option.disabled = Boolean(dataset) && !["quotations", "editions", "all"].includes(option.value);
+    });
+    if (dataset && !["quotations", "editions", "all"].includes(state.source)) {
+      state.source = "quotations";
+      elements.sourceFilter.value = state.source;
+    }
+    document.querySelectorAll(".overview-chart").forEach((chart) => {
+      const sourceOnly = ["editions", "anthologies", "commentaries", "lexica"].includes(chart.dataset.source);
+      if (sourceOnly) chart.hidden = Boolean(dataset);
+    });
+  }
+
+  function populateControls() {
+    populateChunkControls();
+    if (hasProseHierarchy) {
+      elements.levelPicker.hidden = false;
+      elements.levelPicker.closest(".chunk-nav").classList.add("has-levels");
+      elements.chunkLevel.replaceChildren(...hierarchyTerms.map((term, index) => {
+        const option = document.createElement("option");
+        option.value = String(index);
+        option.textContent = titleCase(term);
+        option.selected = index === selectedChunkLevel;
+        return option;
+      }));
+    }
+    populatePhraseScopes();
+    populateLanguageOptions();
+    elements.reuseDatasetPicker.hidden = translationDatasets.length === 0;
+    elements.reuseDataset.replaceChildren(
+      Object.assign(document.createElement("option"), {
+        value: "source",
+        textContent: `${SOURCE_LANGUAGE_NAME} source text`
+      }),
+      ...translationDatasets.map((dataset) => Object.assign(document.createElement("option"), {
+        value: dataset.id,
+        textContent: `${dataset.title} (${languageNames[dataset.language] || dataset.language})`
+      }))
+    );
+    elements.reuseDataset.value = state.reuseDataset;
 
   }
 
@@ -1397,6 +1929,7 @@
     }
 
     const requestedLanguage = publicLanguage(params.get("lang"));
+    const requestedReuse = params.get("reuse");
     const requestedSource = params.get("source");
     const requestedSort = params.get("sort");
     const requestedWord = params.get("word");
@@ -1404,6 +1937,11 @@
     const requestedPhraseScope = params.get("phraseScope");
     const requestedPhraseLength = Number(params.get("ngram"));
     const requestedView = params.get("view");
+    if (translationDatasets.some((dataset) => dataset.id === requestedReuse)) {
+      state.reuseDataset = requestedReuse;
+    } else if (!requestedReuse) {
+      state.reuseDataset = "source";
+    }
     const requestedLevel = requestedView
       ? hierarchyTerms.findIndex((term) => term === requestedView.toLocaleLowerCase())
       : -1;
@@ -1415,7 +1953,7 @@
       state.chunk = requestedChunk;
       state.citation = String(requestedPassage);
     }
-    if (requestedLanguage && (requestedLanguage === "all" || tracks.some((track) => trackLanguage(track) === requestedLanguage))) {
+    if (requestedLanguage && (requestedLanguage === "all" || activeTracks().some((track) => trackLanguage(track) === requestedLanguage))) {
       state.language = requestedLanguage;
       elements.languageFilter.value = requestedLanguage;
     }
@@ -1436,9 +1974,17 @@
     if (wordBounds) {
       const start = Number(wordBounds[1]);
       const stop = Number(wordBounds[2]);
-      const line = lines.find((item) => overlaps(item.start, item.stop, start, stop));
-      if (line && start <= stop && stop < sequence.data.length) {
-        state.word = { start, stop, text: displayGreek(sequence.data.slice(start, stop + 1)), line: line.id };
+      if (translationMode() && start <= stop) {
+        state.word = {
+          start, stop, text: "",
+          line: requestedPassage || cardChunks[state.chunk].lines[0].id,
+          space: "translation"
+        };
+      } else {
+        const line = lines.find((item) => overlaps(item.start, item.stop, start, stop));
+        if (line && start <= stop && stop < sequence.data.length) {
+          state.word = { start, stop, text: displayGreek(sequence.data.slice(start, stop + 1)), line: line.id, space: "source" };
+        }
       }
     }
     const phraseBounds = requestedPhrase && requestedPhrase.match(/^(\d+)-(\d+)$/);
@@ -1487,6 +2033,20 @@
     state.word = null;
     state.phrase = null;
     state.limit = PAGE_SIZE;
+    render();
+  });
+
+  elements.reuseDataset.addEventListener("change", (event) => {
+    state.reuseDataset = event.target.value;
+    state.language = "all";
+    state.source = "quotations";
+    state.word = null;
+    state.phrase = null;
+    state.limit = PAGE_SIZE;
+    translationBookData = null;
+    translationTracks = [];
+    elements.sourceFilter.value = state.source;
+    populateLanguageOptions();
     render();
   });
 
@@ -1567,10 +2127,11 @@
     if (!target) return;
     const start = Number(target.dataset.start);
     const stop = Number(target.dataset.stop);
-    const alreadySelected = state.word && state.word.start === start && state.word.stop === stop;
+    const space = target.dataset.space || "source";
+    const alreadySelected = state.word && state.word.space === space && state.word.start === start && state.word.stop === stop;
     state.word = alreadySelected
       ? null
-      : { start, stop, text: target.textContent, line: target.dataset.line };
+      : { start, stop, text: target.textContent, line: target.dataset.line, space };
     state.phrase = null;
     if (state.word) state.citation = target.dataset.line;
     state.limit = PAGE_SIZE;
@@ -1591,8 +2152,25 @@
       const bounds = chunkBounds(chunk);
       return character >= bounds.start && character <= bounds.stop;
     });
-    state.source = canvas.dataset.mode;
-    elements.sourceFilter.value = state.source;
+    if (canvas.dataset.mode === "translation" && translationDatasets.length) {
+      state.reuseDataset = translationDatasets[0].id;
+      state.source = "quotations";
+      state.language = "all";
+      translationBookData = null;
+      translationTracks = [];
+      elements.reuseDataset.value = state.reuseDataset;
+      elements.sourceFilter.value = state.source;
+      populateLanguageOptions();
+    } else {
+      if (canvas.dataset.mode === "quotations" && translationMode()) {
+        state.reuseDataset = "source";
+        state.language = "all";
+        elements.reuseDataset.value = state.reuseDataset;
+        populateLanguageOptions();
+      }
+      state.source = canvas.dataset.mode;
+      elements.sourceFilter.value = state.source;
+    }
     if (nextChunk >= 0) {
       state.chunk = nextChunk;
       state.citation = cardChunks[state.chunk].lines[0].id;

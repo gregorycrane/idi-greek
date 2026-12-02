@@ -47,6 +47,11 @@ h1 { margin: 0; color: var(--navy); font-family: Georgia, "Times New Roman", ser
 .work-stats div { display: grid; gap: .15rem; }
 .work-stats dt { color: var(--muted); font-size: .78rem; letter-spacing: .06em; text-transform: uppercase; }
 .work-stats dd { margin: 0; color: var(--navy); font-size: 1.35rem; font-weight: 700; }
+.reuse-dataset-picker { display:grid; grid-template-columns:auto minmax(250px,360px); gap:.3rem .7rem; align-items:center; max-width:520px; padding:.8rem 1rem; border:1px solid var(--line); border-radius:9px; background:#fff; box-shadow:var(--shadow); }
+.reuse-dataset-picker[hidden] { display:none; }
+.reuse-dataset-picker label { color:var(--muted); font-size:.72rem; font-weight:800; letter-spacing:.06em; text-transform:uppercase; }
+.reuse-dataset-picker select { min-height:38px; padding:.4rem .55rem; }
+.reuse-dataset-picker p { grid-column:1/-1; margin:0; color:var(--muted); font-size:.75rem; }
 
 .chunk-nav {
   display: grid;
@@ -245,7 +250,9 @@ select:focus, input:focus, button:focus-visible { outline: 3px solid rgba(47,111
 .reuse-meta { margin: 0 0 .3rem; color: var(--teal); font-size: .75rem; font-weight: 750; letter-spacing: .02em; }
 .reuse-card h3 { margin: 0 0 .45rem; color: var(--navy); font-family: Georgia, "Times New Roman", serif; font-size: 1rem; font-weight: 600; line-height: 1.35; }
 .reuse-span-meta { margin: .55rem 0 -.35rem; color: var(--muted); font-size: .72rem; font-weight: 750; letter-spacing: .04em; text-transform: uppercase; }
+.reuse-quote-label { margin:.65rem 0 -.45rem; color:var(--muted); font-size:.68rem; font-weight:800; letter-spacing:.06em; text-transform:uppercase; }
 .reuse-quote { max-height: 9em; overflow: auto; margin: .65rem 0 .7rem; padding: .55rem .7rem; border-left: 3px solid #8fbab7; background: #f4f8f7; color: #263c42; font-family: "New Athena Unicode", "Noto Serif", Georgia, serif; font-size: 1rem; line-height: 1.55; white-space: pre-line; }
+.reuse-target-quote { border-left-color:#c47a56; background:#fcf5f0; }
 .reuse-quote mark { padding: .03em .08em; border-radius: 2px; background: #f4c85d; color: #2c2020; font-weight: 700; }
 .reuse-card a { font-size: .82rem; font-weight: 700; text-decoration-thickness: 1px; text-underline-offset: 2px; }
 .show-more { margin: .8rem 1.35rem 1.1rem; padding: .65rem 1rem; }
@@ -263,10 +270,13 @@ footer code { color: var(--navy); }
   .phrase-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .reuse-panel { position: static; max-height: 760px; }
   .work-heading { align-items: start; }
+  .work-heading { flex-wrap:wrap; }
   .work-stats { gap: 1.2rem; }
 }
 
 @media (max-width: 620px) {
+  .reuse-dataset-picker { grid-template-columns:1fr; width:100%; }
+  .reuse-dataset-picker p { grid-column:auto; }
 }
 
 @media (max-width: 680px) {

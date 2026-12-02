@@ -37,6 +37,29 @@
     return url.href;
   }
 
+  async function translationReuseDatasets(work) {
+    try {
+      const registryResponse = await fetch("../data/translation-reuse/index.json", { cache: "no-store" });
+      if (!registryResponse.ok) return [];
+      const registry = await registryResponse.json();
+      const entries = (registry.datasets || []).filter((dataset) => dataset.workUrn === work.urn);
+      return Promise.all(entries.map(async (entry) => {
+        const manifestUrl = `../data/translation-reuse/${entry.manifest}`;
+        const manifestResponse = await fetch(manifestUrl, { cache: "no-store" });
+        if (!manifestResponse.ok) throw new Error(`Could not load ${manifestUrl}`);
+        const manifest = await manifestResponse.json();
+        return {
+          ...entry,
+          manifest,
+          dataRoot: manifestUrl.replace(/manifest\.json(?:\?.*)?$/u, "")
+        };
+      }));
+    } catch (error) {
+      console.warn("Translation reuse registry unavailable", error);
+      return [];
+    }
+  }
+
   async function start() {
     const params = new URLSearchParams(location.search);
     const requested = params.get("work");
@@ -95,6 +118,7 @@
     await loadDataScript(`${base}${work.structureFile || "structure.js"}${dataSuffix}`);
     for (const file of work.trackFiles) await loadDataScript(`${base}${file}${dataSuffix}`);
     if (work.hasCards) await loadDataScript(`${base}card-chunks.js${dataSuffix}`);
+    const translationDatasets = await translationReuseDatasets(work);
 
     window.universalViewerConfig = {
       authorId: work.authorId,
@@ -109,6 +133,7 @@
       chunkTerm: work.chunkTerm,
       parentTerm: work.parentTerm,
       unitTerm: work.unitTerm,
+      translationReuseDatasets: translationDatasets,
       multitextBase: multitextUrl({ w: work.id })
     };
     if (work.dataNotice) {
@@ -123,7 +148,7 @@
     document.querySelector("#greek-text").setAttribute("aria-label", `${work.sourceLanguageName} text`);
     await loadScript("source-link.js?v=edition-start-2");
     await loadScript("commentary-classifier.js?v=commentary-3gram-1");
-    await loadScript("universal-reuse-viewer.js?v=reuse-counts-1");
+    await loadScript("universal-reuse-viewer.js?v=translation-lineation-3");
   }
 
   start().catch((error) => {
