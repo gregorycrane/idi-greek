@@ -193,6 +193,8 @@ select:focus, input:focus, button:focus-visible { outline: 3px solid rgba(47,111
 .phrase-text { font-family: "New Athena Unicode", "Noto Serif", Georgia, serif; font-size: 1.02rem; line-height: 1.42; }
 .phrase-meta { color: var(--teal); font-size: .72rem; font-weight: 750; line-height: 1.35; }
 .phrase-empty { grid-column: 1 / -1; margin: 0; padding: 1rem; border: 1px dashed #c6d2d7; border-radius: 8px; color: var(--muted); text-align: center; }
+.phrase-more { display: block; margin: .9rem auto 0; }
+.phrase-more[hidden] { display: none; }
 
 .workspace {
   display: grid;

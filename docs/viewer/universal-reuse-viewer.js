@@ -11,6 +11,8 @@
   const SOURCE_LANGUAGE = config.sourceLanguage || "grc";
   const SOURCE_LANGUAGE_NAME = config.sourceLanguageName || "Greek";
   const PAGE_SIZE = 30;
+  const PHRASE_PAGE_SIZE = 8;
+  const MAX_RANKED_PHRASES = 96;
   // Keep these thresholds together so partial-edition detection is explicit
   // and can be tuned as the corpus grows.
   const EDITION_HEURISTICS = Object.freeze({
@@ -36,6 +38,10 @@
   let translationTracks = [];
   let translationBookData = null;
   const translationBookCache = new Map();
+  const translationWorkCache = new Map();
+  let translationWorkBooks = null;
+  let translationWorkDatasetId = null;
+  let translationWorkError = null;
   const topUnits = structure[0].notes || [];
 
   function flattenUnits(nodes, ancestors = []) {
@@ -180,13 +186,14 @@
   });
   const noteSourceWordCounts = new WeakMap();
   const phraseCache = new Map();
+  let lastPhraseListKey = null;
   const requestedReuseDataset = new URLSearchParams(location.search).get("reuse");
   const state = {
     chunk: 0, citation: null, language: "all", source: "quotations", query: "",
     reuseDataset: translationDatasets.some((dataset) => dataset.id === requestedReuseDataset) ? requestedReuseDataset : "source",
     sort: "text", word: null, phrase: null,
     phraseScope: hasProseHierarchy ? `level-${hierarchyLevels.length - 1}` : "chunk",
-    phraseLength: 5, limit: PAGE_SIZE,
+    phraseLength: 5, phraseLimit: PHRASE_PAGE_SIZE, limit: PAGE_SIZE,
     editionListLimit: 15, anthologyListLimit: 15,
     commentaryListLimit: 15, lexiconListLimit: 15
   };
@@ -234,7 +241,9 @@
     phraseList: document.querySelector("#phrase-list"),
     phraseLength: document.querySelector("#phrase-length"),
     phraseScope: document.querySelector("#phrase-scope"),
+    phraseMore: document.querySelector("#phrase-more"),
     phraseStatus: document.querySelector("#phrase-status"),
+    phraseTitle: document.querySelector("#phrase-title"),
     phrasePanel: document.querySelector("#phrase-panel"),
     previousChunk: document.querySelector("#previous-chunk"),
     quotationSort: document.querySelector("#quotation-sort"),
@@ -293,8 +302,8 @@
     (data.matches || []).forEach((match) => {
       const cts = match.source && match.source.cts;
       if (!cts) return;
-      const first = lineById.get(`${cts.book}.${cts.startLine}`);
-      const last = lineById.get(`${cts.book}.${cts.endLine}`);
+      const first = lineById.get(translationCardTargetLine(data, `${cts.book}.${cts.startLine}`));
+      const last = lineById.get(translationCardTargetLine(data, `${cts.book}.${cts.endLine}`));
       if (!first || !last) return;
       const target = match.target || {};
       const id = target.hathiTrustId || match.id;
@@ -326,6 +335,18 @@
       ...track,
       notes: track.notes.sort((left, right) => left.start - right.start || left.stop - right.stop)
     }));
+  }
+
+  function fetchTranslationBook(dataset, summary) {
+    const book = String(summary.book);
+    const key = `${dataset.id}:${book}`;
+    if (!translationBookCache.has(key)) {
+      translationBookCache.set(key, fetch(`${dataset.dataRoot}${summary.file}`).then((response) => {
+        if (!response.ok) throw new Error(`Could not load translation reuse for book ${book}`);
+        return response.json();
+      }));
+    }
+    return translationBookCache.get(key);
   }
 
   function translationSelectionBounds(note) {
@@ -371,19 +392,15 @@
       translationTracks = [];
       return true;
     }
-    const key = `${dataset.id}:${book}`;
-    if (!translationBookCache.has(key)) {
-      translationBookCache.set(key, fetch(`${dataset.dataRoot}${summary.file}`).then((response) => {
-        if (!response.ok) throw new Error(`Could not load translation reuse for book ${book}`);
-        return response.json();
-      }));
-    }
-    translationBookCache.get(key).then((data) => {
+    fetchTranslationBook(dataset, summary).then((data) => {
       if (state.reuseDataset !== dataset.id || bookForChunk(cardChunks[state.chunk]) !== book) return;
       translationBookData = data;
       translationTracks = translationTracksForBook(data);
       if (state.word && state.word.space === "translation" && !state.word.text) {
         state.word.text = data.queryText.slice(state.word.start, state.word.stop + 1);
+      }
+      if (state.phrase && state.phrase.space === "translation" && !state.phrase.text) {
+        state.phrase.text = data.queryText.slice(state.phrase.start, state.phrase.stop + 1);
       }
       translationBookError = null;
       populateLanguageOptions();
@@ -392,6 +409,32 @@
       translationBookData = { book };
       translationTracks = [];
       translationBookError = error.message;
+      render();
+    });
+    return false;
+  }
+
+  function requestTranslationWork() {
+    const dataset = selectedTranslationDataset();
+    if (!dataset) return true;
+    if (translationWorkDatasetId === dataset.id && translationWorkBooks) return true;
+    if (translationWorkDatasetId === dataset.id && translationWorkError) return false;
+    translationWorkError = null;
+    if (!translationWorkCache.has(dataset.id)) {
+      const books = dataset.manifest.books || [];
+      translationWorkCache.set(dataset.id, Promise.all(books.map((summary) => fetchTranslationBook(dataset, summary))));
+    }
+    translationWorkCache.get(dataset.id).then((books) => {
+      if (state.reuseDataset !== dataset.id) return;
+      translationWorkBooks = books;
+      translationWorkDatasetId = dataset.id;
+      translationWorkError = null;
+      render();
+    }).catch((error) => {
+      if (state.reuseDataset !== dataset.id) return;
+      translationWorkBooks = null;
+      translationWorkDatasetId = dataset.id;
+      translationWorkError = error.message;
       render();
     });
     return false;
@@ -775,7 +818,243 @@
     return sourceWordsInNote(note) >= state.phraseLength;
   }
 
+  function translationPhraseScopeDetails() {
+    const chunk = cardChunks[state.chunk];
+    const book = bookForChunk(chunk);
+    const allLines = translationBookData && translationBookData.translationLines || [];
+    const selectedIds = state.phraseScope === "parent"
+      ? null
+      : new Set(chunk.lines.map((line) => String(line.id).split(".").pop()));
+    const selectedLines = selectedIds
+      ? allLines.filter((line) => selectedIds.has(String(line.id)))
+      : allLines;
+    const tokens = selectedLines.flatMap((line) => (line.tokens || []).flatMap((token) => (
+      token.queryStart === null || token.queryEnd === null
+        ? []
+        : [{
+          text: line.text.slice(token.start, token.end),
+          start: token.queryStart,
+          stop: token.queryEnd - 1,
+          line: `${book}.${line.id}`
+        }]
+    ))).sort((left, right) => left.start - right.start);
+    return {
+      start: tokens.length ? tokens[0].start : 0,
+      stop: tokens.length ? tokens[tokens.length - 1].stop : -1,
+      label: state.phraseScope === "parent" ? `Book ${book}` : `${titleCase(CHUNK_TERM)} ${chunk.label}`,
+      tokens
+    };
+  }
+
+  function translationTokensForBook(data) {
+    const book = String(data.book);
+    return (data.translationLines || []).flatMap((line) => (line.tokens || []).flatMap((token) => (
+      token.queryStart === null || token.queryEnd === null
+        ? []
+        : [{
+          text: line.text.slice(token.start, token.end),
+          start: token.queryStart,
+          stop: token.queryEnd - 1,
+          line: `${book}.${line.id}`,
+          book
+        }]
+    ))).sort((left, right) => left.start - right.start);
+  }
+
+  function translationCardTargetLine(data, translationLine) {
+    const book = String(data.book);
+    const translationNumbers = (data.translationLines || []).map((line) => Number(line.id)).filter(Number.isFinite);
+    const canonicalNumbers = lines.filter((line) => String(line.id).startsWith(`${book}.`))
+      .map((line) => Number(String(line.id).split(".").pop())).filter(Number.isFinite);
+    const requested = Number(String(translationLine).split(".").pop());
+    if (!translationNumbers.length || !canonicalNumbers.length || !Number.isFinite(requested)) return `${book}.1`;
+    const translationMaximum = Math.max(...translationNumbers);
+    const canonicalMaximum = Math.max(...canonicalNumbers);
+    const ratio = translationMaximum > 1 ? (requested - 1) / (translationMaximum - 1) : 0;
+    return `${book}.${Math.max(1, Math.round(1 + ratio * (canonicalMaximum - 1)))}`;
+  }
+
+  function translationRawMatchIncluded(data, match) {
+    if (!match.source || !match.source.cts) return false;
+    const target = match.target || {};
+    const track = { id: target.hathiTrustId || match.id, lang: target.language || "und" };
+    if (!languageMatches(track)) return false;
+    const edition = translationEdition({ translationReuse: match });
+    if (state.source === "editions" && !edition.candidate) return false;
+    if (state.source === "quotations" && edition.candidate) return false;
+    if (!['all', 'editions', 'quotations'].includes(state.source)) return false;
+    const source = data.queryText.slice(match.source.begin, match.source.end);
+    return source.trim().split(/\s+/u).filter(Boolean).length >= state.phraseLength;
+  }
+
+  function rankedTranslationWorkPhrases() {
+    const dataset = selectedTranslationDataset();
+    const books = translationWorkBooks || [];
+    const scope = {
+      start: 0,
+      stop: -1,
+      label: `the complete ${dataset ? dataset.title : "translation"}`
+    };
+    const cacheKey = [
+      "translation-work", state.reuseDataset, state.source, state.language, state.phraseLength
+    ].join(":");
+    if (phraseCache.has(cacheKey)) return phraseCache.get(cacheKey);
+    let passageCount = 0;
+    const exact = [];
+    books.forEach((data) => {
+      const tokens = translationTokensForBook(data);
+      const notes = (data.matches || []).filter((match) => translationRawMatchIncluded(data, match)).map((match) => ({
+        match,
+        bounds: { start: match.source.begin, stop: match.source.end - 1 },
+        sourceId: (match.target && match.target.hathiTrustId) || match.id
+      }));
+      passageCount += notes.length;
+      if (tokens.length < state.phraseLength || !notes.length) return;
+      const changes = new Int32Array(tokens.length + 1);
+      notes.forEach(({ bounds }) => {
+        const first = lowerBound(tokens, bounds.start, "start");
+        const afterLast = lowerBound(tokens, bounds.stop + 1, "stop");
+        if (first < afterLast) {
+          changes[first] += 1;
+          changes[afterLast] -= 1;
+        }
+      });
+      const coverage = new Uint32Array(tokens.length);
+      let running = 0;
+      for (let index = 0; index < tokens.length; index += 1) {
+        running += changes[index];
+        coverage[index] = running;
+      }
+      const candidates = [];
+      for (let start = 0; start + state.phraseLength <= tokens.length; start += 1) {
+        let support = Infinity;
+        for (let offset = 0; offset < state.phraseLength; offset += 1) {
+          support = Math.min(support, coverage[start + offset]);
+        }
+        if (support) candidates.push({ start, support });
+      }
+      candidates.sort((left, right) => right.support - left.support);
+      candidates.slice(0, 96).forEach((candidate) => {
+        const selected = tokens.slice(candidate.start, candidate.start + state.phraseLength);
+        const first = selected[0];
+        const last = selected[selected.length - 1];
+        const covering = notes.filter(({ bounds }) => bounds.start <= first.start && bounds.stop >= last.stop);
+        if (!covering.length) return;
+        const citation = first.line === last.line ? `Line ${first.line}` : `Lines ${first.line}–${last.line}`;
+        exact.push({
+          start: first.start,
+          stop: last.stop,
+          text: selected.map((token) => token.text).join(" "),
+          passages: covering.length,
+          sources: new Set(covering.map(({ sourceId }) => sourceId)).size,
+          citation,
+          line: first.line,
+          targetLine: translationCardTargetLine(data, first.line),
+          book: first.book,
+          space: "translation"
+        });
+      });
+    });
+    exact.sort((left, right) => right.passages - left.passages || right.sources - left.sources);
+    const phrases = [];
+    exact.forEach((candidate) => {
+      const duplicate = phrases.some((accepted) => {
+        if (candidate.book !== accepted.book) return false;
+        const intersection = Math.max(0, Math.min(candidate.stop, accepted.stop) - Math.max(candidate.start, accepted.start) + 1);
+        const shorter = Math.min(candidate.stop - candidate.start + 1, accepted.stop - accepted.start + 1);
+        return intersection / shorter >= 0.65;
+      });
+      if (!duplicate && phrases.length < MAX_RANKED_PHRASES) phrases.push(candidate);
+    });
+    const result = { scope, phrases, passageCount };
+    phraseCache.set(cacheKey, result);
+    return result;
+  }
+
+  function rankedTranslationPhrases() {
+    if (state.phraseScope === "work") return rankedTranslationWorkPhrases();
+    const scope = translationPhraseScopeDetails();
+    const cacheKey = [
+      "translation", state.reuseDataset, translationBookData && translationBookData.queryId,
+      state.phraseScope, scope.start, scope.stop, state.source, state.language, state.phraseLength
+    ].join(":");
+    if (phraseCache.has(cacheKey)) return phraseCache.get(cacheKey);
+    const notes = [];
+    activeTracks().forEach((track) => {
+      if (!languageMatches(track)) return;
+      track.notes.forEach((note) => {
+        const bounds = translationSelectionBounds(note);
+        if (bounds && sourceMatches(track, note) && sensitivityMatches(note)
+          && overlaps(bounds.start, bounds.stop, scope.start, scope.stop)) {
+          notes.push({ track, note, bounds });
+        }
+      });
+    });
+    const tokens = scope.tokens;
+    if (tokens.length < state.phraseLength || !notes.length) {
+      const result = { scope, phrases: [], passageCount: notes.length };
+      phraseCache.set(cacheKey, result);
+      return result;
+    }
+    const changes = new Int32Array(tokens.length + 1);
+    notes.forEach(({ bounds }) => {
+      const first = lowerBound(tokens, bounds.start, "start");
+      const afterLast = lowerBound(tokens, bounds.stop + 1, "stop");
+      if (first < afterLast) {
+        changes[first] += 1;
+        changes[afterLast] -= 1;
+      }
+    });
+    const coverage = new Uint32Array(tokens.length);
+    let running = 0;
+    for (let index = 0; index < tokens.length; index += 1) {
+      running += changes[index];
+      coverage[index] = running;
+    }
+    const candidates = [];
+    for (let start = 0; start + state.phraseLength <= tokens.length; start += 1) {
+      let support = Infinity;
+      for (let offset = 0; offset < state.phraseLength; offset += 1) {
+        support = Math.min(support, coverage[start + offset]);
+      }
+      if (support) candidates.push({ start, support });
+    }
+    candidates.sort((left, right) => right.support - left.support);
+    const exact = candidates.slice(0, 96).map((candidate) => {
+      const selected = tokens.slice(candidate.start, candidate.start + state.phraseLength);
+      const first = selected[0];
+      const last = selected[selected.length - 1];
+      const covering = notes.filter(({ bounds }) => bounds.start <= first.start && bounds.stop >= last.stop);
+      const citation = first.line === last.line ? `Line ${first.line}` : `Lines ${first.line}–${last.line}`;
+      return {
+        start: first.start,
+        stop: last.stop,
+        text: selected.map((token) => token.text).join(" "),
+        passages: covering.length,
+        sources: new Set(covering.map(({ track }) => track.id)).size,
+        citation,
+        line: first.line,
+        targetLine: translationCardTargetLine(translationBookData, first.line),
+        space: "translation"
+      };
+    }).filter((phrase) => phrase.passages > 0)
+      .sort((left, right) => right.passages - left.passages || right.sources - left.sources);
+    const phrases = [];
+    exact.forEach((candidate) => {
+      const duplicate = phrases.some((accepted) => {
+        const intersection = Math.max(0, Math.min(candidate.stop, accepted.stop) - Math.max(candidate.start, accepted.start) + 1);
+        const shorter = Math.min(candidate.stop - candidate.start + 1, accepted.stop - accepted.start + 1);
+        return intersection / shorter >= 0.65;
+      });
+      if (!duplicate && phrases.length < MAX_RANKED_PHRASES) phrases.push(candidate);
+    });
+    const result = { scope, phrases, passageCount: notes.length };
+    phraseCache.set(cacheKey, result);
+    return result;
+  }
+
   function rankedPhrases() {
+    if (translationMode()) return rankedTranslationPhrases();
     const scope = phraseScopeDetails();
     const cacheKey = [state.phraseScope, scope.start, scope.stop, state.source, state.language, state.phraseLength].join(":");
     if (phraseCache.has(cacheKey)) return phraseCache.get(cacheKey);
@@ -852,7 +1131,7 @@
         const shorter = Math.min(candidate.stop - candidate.start + 1, accepted.stop - accepted.start + 1);
         return intersection / shorter >= 0.65;
       });
-      if (!duplicate && phrases.length < 8) phrases.push(candidate);
+      if (!duplicate && phrases.length < MAX_RANKED_PHRASES) phrases.push(candidate);
     });
     const result = { scope, phrases, passageCount: notes.length };
     phraseCache.set(cacheKey, result);
@@ -860,27 +1139,56 @@
   }
 
   function renderPhrases() {
-    const result = rankedPhrases();
     elements.phraseScope.value = state.phraseScope;
-    elements.phraseStatus.textContent = `Ranked ${state.phraseLength}-word ${SOURCE_LANGUAGE_NAME} phrases by passages that contain the complete phrase in ${result.scope.label}; ${result.passageCount.toLocaleString()} filtered reuse passages considered.`;
+    const phraseLanguage = translationMode() ? "English" : SOURCE_LANGUAGE_NAME;
+    elements.phraseTitle.textContent = `Most quoted ${phraseLanguage} phrases`;
+    if (translationMode() && state.phraseScope === "work" && !requestTranslationWork()) {
+      const dataset = selectedTranslationDataset();
+      const bookCount = dataset && dataset.manifest.books ? dataset.manifest.books.length : 0;
+      elements.phraseStatus.textContent = translationWorkError
+        ? `Whole-work translation reuse could not be loaded: ${translationWorkError}`
+        : `Loading all ${bookCount.toLocaleString()} books for whole-work English phrase rankings…`;
+      const loading = document.createElement("p");
+      loading.className = "phrase-empty";
+      loading.textContent = translationWorkError
+        ? "Choose Book or Card to continue with the translation reuse already loaded."
+        : "Loading whole-work translation reuse…";
+      elements.phraseList.replaceChildren(loading);
+      elements.phraseMore.hidden = true;
+      return;
+    }
+    const result = rankedPhrases();
+    const phraseListKey = [
+      state.reuseDataset, state.phraseScope, result.scope.label, state.source, state.language, state.phraseLength
+    ].join(":");
+    if (phraseListKey !== lastPhraseListKey) {
+      state.phraseLimit = PHRASE_PAGE_SIZE;
+      lastPhraseListKey = phraseListKey;
+    }
+    const visiblePhrases = result.phrases.slice(0, state.phraseLimit);
+    elements.phraseStatus.textContent = `Ranked ${state.phraseLength}-word ${phraseLanguage} phrases by passages that contain the complete phrase in ${result.scope.label}; ${result.passageCount.toLocaleString()} filtered reuse passages considered. Showing ${visiblePhrases.length.toLocaleString()} of ${result.phrases.length.toLocaleString()} ranked phrases.`;
     if (!result.phrases.length) {
       const empty = document.createElement("p");
       empty.className = "phrase-empty";
       empty.textContent = "No multiword quotation spans were found for this scope and filter.";
       elements.phraseList.replaceChildren(empty);
+      elements.phraseMore.hidden = true;
       return;
     }
-    elements.phraseList.replaceChildren(...result.phrases.map((phrase) => {
+    elements.phraseList.replaceChildren(...visiblePhrases.map((phrase) => {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "phrase-item";
-      if (state.phrase && state.phrase.start === phrase.start && state.phrase.stop === phrase.stop) button.classList.add("is-selected");
+      if (state.phrase && (state.phrase.space || "source") === (phrase.space || "source")
+        && state.phrase.start === phrase.start && state.phrase.stop === phrase.stop) button.classList.add("is-selected");
       button.dataset.start = String(phrase.start);
       button.dataset.stop = String(phrase.stop);
       button.dataset.text = phrase.text;
+      button.dataset.space = phrase.space || "source";
+      if (phrase.targetLine || phrase.line) button.dataset.line = phrase.targetLine || phrase.line;
       const text = document.createElement("span");
       text.className = "phrase-text";
-      text.lang = SOURCE_LANGUAGE;
+      text.lang = translationMode() ? "eng" : SOURCE_LANGUAGE;
       text.textContent = phrase.text;
       const meta = document.createElement("span");
       meta.className = "phrase-meta";
@@ -888,6 +1196,9 @@
       button.append(text, meta);
       return button;
     }));
+    const remaining = result.phrases.length - visiblePhrases.length;
+    elements.phraseMore.hidden = remaining <= 0;
+    elements.phraseMore.textContent = `Show ${Math.min(PHRASE_PAGE_SIZE, remaining).toLocaleString()} more ${remaining === 1 ? "phrase" : "phrases"}`;
   }
 
   function matchesForChunk(chunk) {
@@ -1016,9 +1327,20 @@
     const dataset = selectedTranslationDataset();
     const storedLines = translationBookData && translationBookData.translationLines || [];
     const byLine = new Map(storedLines.map((line) => [String(line.id), line]));
-    const selected = chunkLines(chunk)
-      .map((line) => ({ greekLine: line, translationLine: byLine.get(String(line.name)) }))
-      .filter((item) => item.translationLine);
+    const selectedPhraseLines = state.phrase && state.phrase.space === "translation"
+      ? storedLines.filter((line) => (line.tokens || []).some((token) => (
+        token.queryStart !== null && token.queryEnd !== null
+        && overlaps(token.queryStart, token.queryEnd - 1, state.phrase.start, state.phrase.stop)
+      )))
+      : [];
+    const selected = selectedPhraseLines.length
+      ? selectedPhraseLines.map((translationLine) => ({
+        greekLine: { id: state.phrase.targetLine || `${bookForChunk(chunk)}.${translationLine.id}` },
+        translationLine
+      }))
+      : chunkLines(chunk)
+        .map((line) => ({ greekLine: line, translationLine: byLine.get(String(line.name)) }))
+        .filter((item) => item.translationLine);
     const tokenized = selected.map(({ translationLine }) => ({
       raw: translationLine.text,
       tokens: translationLine.tokens.map((token) => {
@@ -1407,7 +1729,9 @@
       const dataset = selectedTranslationDataset();
       quote.lang = dataset ? dataset.language : "eng";
       quote.setAttribute("aria-label", "Passage in the searched translation");
-      const selection = state.word && state.word.space === "translation" ? state.word : null;
+      const selection = state.phrase && state.phrase.space === "translation"
+        ? state.phrase
+        : (state.word && state.word.space === "translation" ? state.word : null);
       const source = note.translationReuse.source;
       if (appendLineatedTranslationSource(quote, note, selection)) return quote;
       if (!selection || !noteOverlapsSelection(note, selection)) {
@@ -1721,7 +2045,7 @@
     elements.nextChunk.disabled = state.chunk === cardChunks.length - 1;
     renderHierarchyNavigation();
     renderOverview();
-    if (!translationMode()) renderPhrases();
+    renderPhrases();
     renderText(chunk, heatMatches);
     renderMatches(matches);
     updateRoute();
@@ -1814,13 +2138,16 @@
   }
 
   function populatePhraseScopes() {
-    const phraseOptions = hasProseHierarchy
+    const phraseOptions = translationMode()
+      ? [["work", "Work"], ["parent", "Book"], ["chunk", titleCase(CHUNK_TERM)]]
+      : (hasProseHierarchy
       ? [["work", "Work"], ...hierarchyTerms.map((term, index) => [`level-${index}`, titleCase(term)])]
       : [
         ["work", "Work"],
         ...(cardChunks.some((chunk) => chunk.parent) ? [["parent", titleCase(PARENT_TERM)]] : []),
         ["chunk", titleCase(CHUNK_TERM)]
-      ];
+      ]);
+    if (!phraseOptions.some(([value]) => value === state.phraseScope)) state.phraseScope = "chunk";
     elements.phraseScope.replaceChildren(...phraseOptions.map(([value, label]) => {
       const option = document.createElement("option");
       option.value = value;
@@ -1853,7 +2180,7 @@
 
   function configureReuseMode() {
     const dataset = selectedTranslationDataset();
-    elements.phrasePanel.hidden = Boolean(dataset);
+    elements.phrasePanel.hidden = false;
     elements.reuseTitle.textContent = dataset ? "Translation reuse" : "Text reuse";
     elements.heatmapTitle.textContent = dataset ? "English word-level heatmap" : `${SOURCE_LANGUAGE_NAME} word-level heatmap`;
     elements.heatmapHelp.textContent = dataset
@@ -1862,7 +2189,7 @@
     elements.greekText.setAttribute("aria-label", dataset ? `${dataset.title} English text` : `${SOURCE_LANGUAGE_NAME} source text`);
     elements.reuseDataset.value = state.reuseDataset;
     elements.reuseDatasetNote.textContent = dataset
-      ? `Pope matches are projected onto the corresponding Odyssey CTS lines. Only the current book's detailed matches are loaded.`
+      ? `Pope matches are projected onto the corresponding Odyssey CTS lines. Detailed passages load by book; Work phrase rankings load all books on demand.`
       : `Matches against the ${SOURCE_LANGUAGE_NAME} source text.`;
     const labels = {
       quotations: dataset ? "Translation quotations" : "Quotations",
@@ -1880,6 +2207,7 @@
       const sourceOnly = ["editions", "anthologies", "commentaries", "lexica"].includes(chart.dataset.source);
       if (sourceOnly) chart.hidden = Boolean(dataset);
     });
+    populatePhraseScopes();
   }
 
   function populateControls() {
@@ -1991,8 +2319,11 @@
     if (phraseBounds) {
       const start = Number(phraseBounds[1]);
       const stop = Number(phraseBounds[2]);
-      if (start <= stop && stop < sequence.data.length) {
-        state.phrase = { start, stop, text: displayGreek(sequence.data.slice(start, stop + 1)) };
+      if (translationMode() && start <= stop) {
+        state.phrase = { start, stop, text: "", space: "translation" };
+        state.word = null;
+      } else if (start <= stop && stop < sequence.data.length) {
+        state.phrase = { start, stop, text: displayGreek(sequence.data.slice(start, stop + 1)), space: "source" };
         state.word = null;
       }
     }
@@ -2045,7 +2376,11 @@
     state.limit = PAGE_SIZE;
     translationBookData = null;
     translationTracks = [];
+    translationWorkBooks = null;
+    translationWorkDatasetId = null;
+    translationWorkError = null;
     elements.sourceFilter.value = state.source;
+    populatePhraseScopes();
     populateLanguageOptions();
     render();
   });
@@ -2197,18 +2532,27 @@
     render();
   });
 
+  elements.phraseMore.addEventListener("click", () => {
+    state.phraseLimit += PHRASE_PAGE_SIZE;
+    renderPhrases();
+  });
+
   elements.phraseList.addEventListener("click", (event) => {
     const target = event.target.closest(".phrase-item");
     if (!target) return;
     const start = Number(target.dataset.start);
     const stop = Number(target.dataset.stop);
-    const nextChunk = cardChunks.findIndex((chunk) => start >= chunk.start && start <= chunk.stop);
+    const space = target.dataset.space || "source";
+    const targetLine = target.dataset.line || null;
+    const nextChunk = space === "translation" && targetLine
+      ? chunkIndexForPassage(targetLine)
+      : cardChunks.findIndex((chunk) => start >= chunk.start && start <= chunk.stop);
     if (nextChunk >= 0) {
       state.chunk = nextChunk;
       state.citation = cardChunks[nextChunk].lines[0].id;
     }
     state.word = null;
-    state.phrase = { start, stop, text: target.dataset.text };
+    state.phrase = { start, stop, text: target.dataset.text, space, targetLine };
     state.limit = PAGE_SIZE;
     render();
     document.querySelector(".workspace").scrollIntoView({ behavior: "smooth", block: "start" });
