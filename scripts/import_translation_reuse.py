@@ -328,6 +328,7 @@ def main() -> None:
     books = tei_books(tree)
     language_counts: Counter[str] = Counter()
     target_ids = set()
+    quotation_target_ids = set()
     total_aligned_tokens = total_query_tokens = 0
     mapped_records = 0
     edition_candidate_records = 0
@@ -365,6 +366,8 @@ def main() -> None:
             if edition_candidate:
                 edition_target_ids.add(row["id2"])
                 (full_edition_target_ids if edition["kind"] == "full" else partial_edition_target_ids).add(row["id2"])
+            else:
+                quotation_target_ids.add(row["id2"])
             language = row["language_gen2"] or "und"
             language_counts[language] += 1
             target_ids.add(row["id2"])
@@ -444,6 +447,8 @@ def main() -> None:
         "ctsMappedRecordCount": mapped_records,
         "ctsMappedRecordRatio": round(mapped_records / max(1, sum(len(rows) for rows in grouped.values())), 6),
         "uniqueQuotingBooks": len(target_ids),
+        "quotationRecordCount": sum(len(rows) for rows in grouped.values()) - edition_candidate_records,
+        "quotationSourceCount": len(quotation_target_ids),
         "quotingLanguageCounts": dict(sorted(language_counts.items(), key=lambda item: (-item[1], item[0]))),
         "queryTokenAlignmentRatio": round(total_aligned_tokens / max(1, total_query_tokens), 6),
         "translationEditionRecordCount": edition_candidate_records,

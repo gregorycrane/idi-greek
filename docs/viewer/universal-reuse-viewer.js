@@ -1690,8 +1690,11 @@
       const editionRecords = comparisonDataset.manifest.translationEditionRecordCount
         ?? comparisonDataset.manifest.wholeBookReuseCandidateCount
         ?? 0;
-      const translationQuotations = comparisonDataset.manifest.recordCount - editionRecords;
-      elements.translationQuotationCount.textContent = `${translationQuotations.toLocaleString()} reuse passages`;
+      const translationQuotations = comparisonDataset.manifest.quotationRecordCount
+        ?? comparisonDataset.manifest.recordCount - editionRecords;
+      const translationSources = comparisonDataset.manifest.quotationSourceCount
+        ?? comparisonDataset.manifest.uniqueQuotingBooks;
+      elements.translationQuotationCount.textContent = `${translationQuotations.toLocaleString()} quotations of ${comparisonDataset.manifest.recordCount.toLocaleString()} reuse instances · ${translationSources.toLocaleString()} sources`;
     }
     renderOverviewSourceBrowsers(visibleTracks);
     elements.overviewCharts.forEach((canvas) => renderOverviewChart(canvas, canvas.dataset.mode));
