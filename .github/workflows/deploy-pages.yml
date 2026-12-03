@@ -34,6 +34,7 @@ jobs:
             docs/catalog.json
             docs/statistics.json
             docs/assets
+            docs/data/translation-reuse
             docs/viewer
 
       - name: Assemble the Pages artifact
@@ -41,6 +42,8 @@ jobs:
           mkdir -p _site
           cp docs/404.html docs/index.html docs/home.css docs/home.js docs/catalog.json docs/statistics.json _site/
           cp -R docs/assets docs/viewer _site/
+          mkdir -p _site/data
+          cp -R docs/data/translation-reuse _site/data/
           touch _site/.nojekyll
 
       - name: Configure GitHub Pages
