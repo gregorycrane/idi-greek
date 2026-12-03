@@ -47,5 +47,42 @@
     return { setHidden, isHidden: () => hidden };
   }
 
-  global.PerseusNavigation = Object.freeze({ renderBrowseNavigation, initCollapsibleNavigation });
+  function renderPassageNavigation(options) {
+    const mount = resolveElement(options.mount);
+    if (!mount) throw new Error("PerseusNavigation requires a passage-navigation mount point.");
+    const fragment = document.createDocumentFragment();
+    (options.rows || []).forEach((rowData) => {
+      const row = document.createElement("div");
+      row.className = "hierarchy-row";
+      const label = document.createElement("span");
+      label.className = "hierarchy-label";
+      label.textContent = rowData.label;
+      const items = document.createElement("div");
+      items.className = "hierarchy-items";
+      (rowData.items || []).forEach((itemData) => {
+        const item = document.createElement(itemData.href ? "a" : "button");
+        if (!itemData.href) item.type = "button";
+        if (itemData.href) item.href = itemData.href;
+        item.className = "hierarchy-pill";
+        item.textContent = itemData.label;
+        if (itemData.title) item.title = itemData.title;
+        if (itemData.current) {
+          item.classList.add("current");
+          item.setAttribute("aria-current", itemData.ariaCurrent || "page");
+        }
+        if (itemData.onSelect) item.addEventListener("click", itemData.onSelect);
+        items.append(item);
+      });
+      row.append(label, items);
+      fragment.append(row);
+    });
+    mount.replaceChildren(fragment);
+    return mount;
+  }
+
+  global.PerseusNavigation = Object.freeze({
+    renderBrowseNavigation,
+    renderPassageNavigation,
+    initCollapsibleNavigation
+  });
 }(window));

@@ -117,6 +117,43 @@
 .perseus-context-bar a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .perseus-navigation-hidden { display: none !important; }
 
+.hierarchy-navigation {
+  color: #25333d;
+  background: #eef3f5;
+  border-bottom: 1px solid var(--pmv-nav-border);
+  font: 11px/1.35 Georgia, "Times New Roman", serif;
+}
+.hierarchy-navigation[hidden] { display: none; }
+.hierarchy-row {
+  display: grid;
+  grid-template-columns: 82px minmax(0, 1fr);
+  align-items: start;
+  min-height: 28px;
+  padding: 4px 15px;
+  border-top: 1px solid color-mix(in srgb, var(--pmv-nav-border) 48%, transparent);
+}
+.hierarchy-row:first-child { border-top: 0; }
+.hierarchy-label { padding: 2px 7px 0 0; color: #4f565b; font-weight: 700; }
+.hierarchy-items { display: flex; flex-wrap: wrap; gap: 4px 6px; min-width: 0; }
+.hierarchy-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  min-height: 20px;
+  margin: 0;
+  padding: 1px 6px;
+  border: 1px solid var(--pmv-pill-border);
+  border-radius: 2px;
+  color: var(--pmv-link);
+  background: color-mix(in srgb, var(--pmv-pill) 72%, white);
+  font: 700 11px/1.25 Georgia, "Times New Roman", serif;
+  text-decoration: none;
+  cursor: pointer;
+}
+.hierarchy-pill:hover { color: #fff; border-color: var(--pmv-primary); background: var(--pmv-link); }
+.hierarchy-pill.current { color: #fff; border-color: var(--pmv-primary); background: var(--pmv-primary); }
+
 @media (max-width: 900px) {
   .perseus-banner { align-items: flex-start; flex-direction: column; }
   .perseus-actions { justify-content: flex-start; }

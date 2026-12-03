@@ -2100,10 +2100,61 @@
     scrollTo({ top: document.querySelector("#passage-navigation").offsetTop - 12, behavior: "smooth" });
   }
 
+  function navigateCard(index) {
+    state.chunk = index;
+    state.citation = cardChunks[index].lines[0].id;
+    state.word = null;
+    state.phrase = null;
+    state.limit = PAGE_SIZE;
+    render();
+    scrollTo({ top: document.querySelector("#passage-navigation").offsetTop - 12, behavior: "smooth" });
+  }
+
+  function cardRangeLabel(chunk) {
+    const selectedLines = chunkLines(chunk);
+    const first = selectedLines[0].name;
+    const last = selectedLines[selectedLines.length - 1].name;
+    return first === last ? String(first) : `${first}–${last}`;
+  }
+
+  function cardNavigationRows(chunk) {
+    const hasParents = cardChunks.some((item) => item.parent);
+    const rows = [];
+    if (hasParents) {
+      const parents = [...new Set(cardChunks.map((item) => item.parent).filter(Boolean))];
+      rows.push({
+        label: `${titleCase(PARENT_TERM)}s:`,
+        items: parents.map((parent) => {
+          const index = cardChunks.findIndex((item) => String(item.parent) === String(parent));
+          return {
+            label: `${titleCase(PARENT_TERM)} ${parent}`,
+            title: `${titleCase(PARENT_TERM)} ${parent}`,
+            current: String(parent) === String(chunk.parent),
+            ariaCurrent: String(parent) === String(chunk.parent) ? "true" : null,
+            onSelect: () => navigateCard(index)
+          };
+        })
+      });
+    }
+    const visibleCards = cardChunks
+      .map((item, index) => ({ item, index }))
+      .filter(({ item }) => !hasParents || String(item.parent) === String(chunk.parent));
+    rows.push({
+      label: `${titleCase(UNIT_TERM)}s:`,
+      items: visibleCards.map(({ item, index }) => ({
+        label: cardRangeLabel(item),
+        title: `${titleCase(CHUNK_TERM)} ${item.label}: ${cardRangeLabel(item)}`,
+        current: index === state.chunk,
+        onSelect: () => navigateCard(index)
+      }))
+    });
+    return rows;
+  }
+
   function renderHierarchyNavigation() {
     if (!elements.hierarchyNavigation) return;
     const legacy = document.querySelector("#legacy-chunk-navigation");
-    if (!hasProseHierarchy) {
+    if (!hasProseHierarchy && !hasCards) {
       elements.hierarchyNavigation.hidden = true;
       if (legacy) legacy.hidden = false;
       return;
@@ -2112,32 +2163,30 @@
     elements.hierarchyNavigation.hidden = false;
     const chunk = cardChunks[state.chunk] || cardChunks[0];
     if (!chunk) return;
-    const activeNodes = activeHierarchyNodes(chunk);
-    elements.hierarchyNavigation.replaceChildren(...hierarchyLevels.map((_, level) => {
-      const row = document.createElement("div");
-      row.className = "hierarchy-row";
-      const label = document.createElement("span");
-      label.className = "hierarchy-label";
-      const navigationTerm = hierarchyTerms[level] === "subsection" ? "section" : hierarchyTerms[level];
-      label.textContent = `${titleCase(navigationTerm)}s:`;
-      const items = document.createElement("div");
-      items.className = "hierarchy-items";
-      hierarchyNodesForRow(level, activeNodes).forEach((node) => {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "hierarchy-pill";
-        button.textContent = String(node.name || node.id);
-        button.title = `${titleCase(navigationTerm)} ${node.id}`;
-        if (level <= selectedChunkLevel && activeNodes[level] && String(node.id) === String(activeNodes[level].id)) {
-          button.classList.add("current");
-          button.setAttribute("aria-current", level === selectedChunkLevel ? "page" : "true");
-        }
-        button.addEventListener("click", () => navigateHierarchy(level, node));
-        items.append(button);
+    if (hasCards) {
+      PerseusNavigation.renderPassageNavigation({
+        mount: elements.hierarchyNavigation,
+        rows: cardNavigationRows(chunk)
       });
-      row.append(label, items);
-      return row;
-    }));
+      return;
+    }
+    const activeNodes = activeHierarchyNodes(chunk);
+    PerseusNavigation.renderPassageNavigation({
+      mount: elements.hierarchyNavigation,
+      rows: hierarchyLevels.map((_, level) => {
+      const navigationTerm = hierarchyTerms[level] === "subsection" ? "section" : hierarchyTerms[level];
+        return {
+          label: `${titleCase(navigationTerm)}s:`,
+          items: hierarchyNodesForRow(level, activeNodes).map((node) => ({
+            label: String(node.name || node.id),
+            title: `${titleCase(navigationTerm)} ${node.id}`,
+            current: level <= selectedChunkLevel && activeNodes[level] && String(node.id) === String(activeNodes[level].id),
+            ariaCurrent: level === selectedChunkLevel ? "page" : "true",
+            onSelect: () => navigateHierarchy(level, node)
+          }))
+        };
+      })
+    });
   }
 
   function populatePhraseScopes() {
